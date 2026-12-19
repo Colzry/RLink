@@ -16,7 +16,7 @@
             <Component Id="App" Guid="A5E64266-8ADB-4E94-A7BC-CDEBF1B87B35" Win64="yes">
               <File Id="MainExe" Source="$(var.App)" />
               <File Id="Readme" Source="README.md" />
-              <File Id="ReadmeZh" Source="README.zh-CN.md" />
+              <File Id="ReadmeEn" Source="README.en.md" />
               <File Id="License" Source="LICENSE" />
               <File Id="Notices" Source="target\package\LICENSES.txt" />
               <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="RLink"
