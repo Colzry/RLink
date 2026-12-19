@@ -85,6 +85,22 @@ fn validation() {
     assert!(p.validate().is_err());
 }
 
+// Run from a separate process because a sync provider's own file operations
+// may not generate the same Cloud Files notifications as Explorer.
+#[test]
+fn dav_external_reader() -> Result<()> {
+    let Some(root) = std::env::var_os("RLINK_FIXTURE_ROOT") else {
+        return Ok(());
+    };
+    let root = Path::new(&root);
+    let from = root.join("未缓存/rlink-fixture-source.bin");
+    let to = root.join("未缓存/rlink-fixture-target.bin");
+    assert!(!to.try_exists()?);
+    fs::rename(&from, &to)?;
+    assert_eq!(fs::read(&to)?, b"external");
+    Ok(())
+}
+
 fn roundtrip(p: &Profile, folder: &Path) -> Result<()> {
     fs::write(folder.join("source.txt"), b"source")?;
     let cache = tempfile::tempdir()?;
@@ -95,27 +111,58 @@ fn roundtrip(p: &Profile, folder: &Path) -> Result<()> {
     assert_eq!(fs::read(root.join("source.txt"))?, b"source");
     assert!(Session::start(p).is_err(), "refuse an occupied drive");
     if p.kind == Kind::Dav {
+        let status = Command::new(std::env::current_exe()?)
+            .args(["--exact", "tests::dav_external_reader", "--nocapture"])
+            .env("RLINK_FIXTURE_ROOT", root)
+            .status()?;
+        assert!(status.success(), "{:?}", mount.take_error());
+        let editing = fs::OpenOptions::new()
+            .write(true)
+            .open(root.join("source.txt"))?;
+        assert!(mount.stop().is_err());
+        drop(editing);
+        let pending = fs::File::create(root.join("pending.txt"))?;
+        assert!(mount.stop().is_err());
+        assert!(model::drive_used(&p.drive));
+        drop(pending);
+        fs::write(root.join("pending.txt"), b"saved")?;
         let nested = root.join("中文 测试");
         fs::create_dir(&nested)?;
         fs::rename(root.join("source.txt"), nested.join("资料.txt"))?;
         assert_eq!(fs::read(nested.join("资料.txt"))?, b"source");
         fs::remove_file(nested.join("资料.txt"))?;
         fs::remove_dir(nested)?;
-        assert!(!folder.join("source.txt").exists());
     }
     fs::write(root.join("rlink-test.txt"), b"written by RLink")?;
+    if p.kind == Kind::Dav {
+        for _ in 0..50 {
+            if folder.join("rlink-test.txt").exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(fs::read(folder.join("pending.txt"))?, b"saved");
+        assert_eq!(
+            fs::read(folder.join("rlink-test.txt"))?,
+            b"written by RLink"
+        );
+    }
     mount.stop()?;
+    if p.kind == Kind::Dav {
+        assert!(!folder.join("source.txt").exists());
+    }
     assert_eq!(
         fs::read(folder.join("rlink-test.txt"))?,
         b"written by RLink"
     );
     assert!(!model::drive_used(&p.drive));
+    assert_eq!(fs::read_dir(cache.path())?.count(), 0);
     println!("{} round trip and unmount OK", p.kind.label());
     Ok(())
 }
 
 #[test]
-#[ignore = "Requires bundled rclone, WinFsp and a free drive letter. Run serially."]
+#[ignore = "Requires NTFS and a free drive letter. Run serially."]
 fn webdav() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut s = local(Kind::Share);
@@ -130,26 +177,60 @@ fn webdav() -> Result<()> {
     wrong.password.push('x');
     assert!(engine::test(&wrong).is_err());
     assert!(engine::test(&s).is_err());
+    fs::create_dir(dir.path().join("未缓存"))?;
+    fs::write(
+        dir.path().join("未缓存/rlink-fixture-source.bin"),
+        b"external",
+    )?;
     roundtrip(&p, dir.path())?;
+    // An edit in a partially fetched file must preserve bytes not yet cached.
+    {
+        use std::io::{Read, Seek, SeekFrom, Write};
+        let mut bytes = vec![0u8; 5 * 1024 * 1024 + 777];
+        getrandom::fill(&mut bytes).unwrap();
+        let source = dir.path().join("partial.bin");
+        fs::write(&source, &bytes)?;
+        let cache = tempfile::tempdir()?;
+        let mut mount = Session::start_in(&p, cache.path().into())?;
+        let path = format!(r"{}\partial.bin", p.drive);
+        let mut f = fs::File::options().read(true).write(true).open(path)?;
+        let mut header = [0; 128];
+        f.read_exact(&mut header)?;
+        assert_eq!(header, bytes[..128]);
+        f.seek(SeekFrom::Start(124))?;
+        f.write_all(b"edit")?;
+        drop(f);
+        bytes[124..128].copy_from_slice(b"edit");
+        mount.stop()?;
+        assert!(fs::read(source)? == bytes);
+    }
+    assert_eq!(
+        fs::read(dir.path().join("未缓存/rlink-fixture-target.bin"))?,
+        b"external"
+    );
+    assert!(!dir.path().join("未缓存/rlink-fixture-source.bin").exists());
     server.stop()?;
     s.readonly = true;
     fs::write(dir.path().join("source.txt"), b"source")?;
     let mut server = Session::start(&s)?;
-    let (mut c, root) = engine::remote(&p)?;
     assert!(
-        !c.args([
-            "copyto",
-            dir.path().join("source.txt").to_str().unwrap(),
-            &format!("{root}blocked.txt")
-        ])
-        .output()?
-        .status
-        .success()
+        crate::remote::connect(&p)?
+            .put(
+                "blocked.txt",
+                fs::File::open(dir.path().join("source.txt"))?
+            )
+            .is_err()
     );
     assert!(!dir.path().join("blocked.txt").exists());
     p.readonly = true;
     let cache = tempfile::tempdir()?;
+    fs::create_dir(dir.path().join("子文件夹"))?;
+    fs::write(dir.path().join("子文件夹/文件.txt"), b"nested")?;
     let mut mount = Session::start_in(&p, cache.path().into())?;
+    let nested = Path::new(&format!(r"{}\", p.drive)).join("子文件夹");
+    assert_eq!(fs::read(nested.join("文件.txt"))?, b"nested");
+    assert!(fs::write(nested.join("文件.txt"), b"denied").is_err());
+    assert!(fs::write(nested.join("new.txt"), b"denied").is_err());
     assert!(fs::write(format!(r"{}\blocked.txt", p.drive), b"denied").is_err());
     mount.stop()?;
     server.stop()?;
@@ -165,24 +246,18 @@ impl Drop for Fixture {
 }
 
 #[test]
-#[ignore = "Requires rclone and WinFsp. Run serially."]
+#[ignore = "Requires Node.js and the loopback FTP fixture. Run serially."]
 fn ftp() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut p = local(Kind::Ftp);
     p.password = "ftp-test-password".into();
     let _ftp = Fixture(
-        engine::command()?
-            .args([
-                "serve",
-                "ftp",
-                dir.path().to_str().unwrap(),
-                "--addr",
-                &format!("127.0.0.1:{}", p.port),
-                "--passive-port",
-                "32000-32020",
-            ])
-            .env("RCLONE_USER", &p.user)
-            .env("RCLONE_PASS", &p.password)
+        Command::new("node")
+            .arg("scripts/ftp-test.cjs")
+            .arg(dir.path())
+            .arg(p.port.to_string())
+            .env("TEST_USER", &p.user)
+            .env("TEST_PASS", &p.password)
             .spawn()?,
     );
     thread::sleep(Duration::from_secs(1));
@@ -190,28 +265,276 @@ fn ftp() -> Result<()> {
 }
 
 #[test]
-#[ignore = "Requires target/go-smb2.exe and WinFsp. Run serially."]
+#[ignore = "Requires target/go-smb2.exe. Run serially."]
 fn smb() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut p = local(Kind::Smb);
     p.path = "public".into();
-    p.inplace = true;
-    p.user = "a".into();
-    p.password = "a".into();
+    p.domain = "WORKGROUP".into();
+    p.user = "demo".into();
+    p.password = "rlink-test-only".into();
     let _smb = Fixture(
         Command::new("target/go-smb2.exe")
-            .args([
-                "--advertise=false",
-                "--xattr=false",
-                "-s",
-                "public",
-                "-l",
-                &format!("127.0.0.1:{}", p.port),
-                "-m",
-                dir.path().to_str().unwrap(),
-            ])
+            .arg(dir.path())
+            .arg(p.port.to_string())
+            .env("TEST_USER", &p.user)
+            .env("TEST_PASS", &p.password)
             .spawn()?,
     );
     thread::sleep(Duration::from_secs(1));
+    // A plain round trip only exercises offset zero. Use nonrepeating data
+    // and read across multiple SMB requests from an unaligned position.
+    let mut bytes = vec![0u8; 256 * 1024];
+    getrandom::fill(&mut bytes).unwrap();
+    fs::write(dir.path().join("offset.bin"), &bytes)?;
+    let remote = crate::remote::connect(&p)?;
+    let mut reader = remote.reader("offset.bin", 73127)?;
+    let mut got = vec![0; 131073];
+    reader.read_exact(&mut got)?;
+    assert!(got == bytes[73127..73127 + got.len()]);
+    drop(reader);
     roundtrip(&p, dir.path())
+}
+
+#[test]
+#[ignore = "Set RLINK_FFMPEG to ffmpeg.exe; requires a free drive letter and NTFS"]
+fn video_playback() -> Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let ffmpeg = std::env::var_os("RLINK_FFMPEG").expect("RLINK_FFMPEG");
+    let dir = tempfile::tempdir()?;
+    let filename = "视频 seek test.mp4";
+    let source = dir.path().join(filename);
+    // MP4 index at EOF. A player must read the tail, then seek back into the video.
+    assert!(
+        Command::new(&ffmpeg)
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=1280x720:rate=25",
+                "-t",
+                "60",
+                "-c:v",
+                "mpeg4",
+                "-q:v",
+                "2"
+            ])
+            .arg(&source)
+            .status()?
+            .success()
+    );
+    let size = fs::metadata(&source)?.len();
+    println!("video bytes: {size}");
+    let mut s = local(Kind::Share);
+    s.path = dir.path().to_string_lossy().into_owned();
+    let mut server = Session::start(&s)?;
+    let mut p = local(Kind::Dav);
+    p.host = s.address();
+    p.port = 0;
+    let cache = tempfile::tempdir()?;
+    let mut mount = Session::start_in(&p, cache.path().into())?;
+    let mounted = Path::new(&format!(r"{}\", p.drive)).join(filename);
+    let mut original = fs::File::open(&source)?;
+    let mut remote = fs::File::open(&mounted)?;
+    for at in [0, size - 65536, 1048576, size / 2, 0, size - 65536] {
+        let mut expected = vec![0; 65536];
+        let mut actual = vec![0; 65536];
+        original.seek(SeekFrom::Start(at))?;
+        original.read_exact(&mut expected)?;
+        remote.seek(SeekFrom::Start(at))?;
+        remote.read_exact(&mut actual)?;
+        assert!(actual == expected, "seek {at}");
+    }
+    for offset in [72908801, 32000000, 0] {
+        remote.seek(SeekFrom::Start(offset))?;
+        for _ in 0..100 {
+            remote.read_exact(&mut [0; 32768])?;
+        }
+    }
+    drop(remote);
+    let decode = |file: &Path, start: &str| -> Result<Vec<u8>> {
+        let out = Command::new(&ffmpeg)
+            .args(["-v", "error", "-xerror", "-ss", start, "-i"])
+            .arg(file)
+            .args(["-frames:v", "30", "-f", "framemd5", "-"])
+            .output()?;
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.stdout.len() > 1500);
+        Ok(out.stdout)
+    };
+    for start in ["0", "51", "12"] {
+        assert!(decode(&source, start)? == decode(&mounted, start)?);
+    }
+    mount.stop()?;
+    server.stop()?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Optional read-only live WebDAV check, needs RLINK_DAV_URL/USER/PASSWORD and RLINK_FFMPEG"]
+fn live_video_playback() -> Result<()> {
+    let mut p = local(Kind::Dav);
+    p.host = std::env::var("RLINK_DAV_URL")?;
+    p.port = 0;
+    p.user = std::env::var("RLINK_DAV_USER")?;
+    p.password = std::env::var("RLINK_DAV_PASSWORD")?;
+    p.readonly = true;
+    check_live_media(&p)
+}
+
+fn live_smb(compatibility: bool) -> Result<()> {
+    let mut p = local(Kind::Smb);
+    p.host = std::env::var("RLINK_SMB_HOST")?;
+    p.port = 445;
+    p.path = std::env::var("RLINK_SMB_SHARE")?;
+    p.user = std::env::var("RLINK_SMB_USER")?;
+    p.password = std::env::var("RLINK_SMB_PASSWORD")?;
+    p.domain = std::env::var("RLINK_SMB_DOMAIN").unwrap_or_default();
+    p.readonly = compatibility;
+    check_live_media(&p)
+}
+
+#[test]
+#[ignore = "Optional read-only playback checks on a configured SMB share"]
+fn live_video_playback_smb_native() -> Result<()> {
+    live_smb(false)
+}
+#[test]
+#[ignore = "Optional read-only playback checks on a configured SMB share"]
+fn live_video_playback_smb_compat() -> Result<()> {
+    live_smb(true)
+}
+
+fn check_live_media(p: &Profile) -> Result<()> {
+    let cache = tempfile::tempdir()?;
+    let mut mount = Session::start_in(p, cache.path().into())?;
+    let root = format!(r"{}\", p.drive);
+    let files = fs::read_dir(&root)?.collect::<std::io::Result<Vec<_>>>()?;
+    let mut tested = 0;
+    for ext in ["mp4", "mkv"] {
+        let mut candidates: Vec<_> = files
+            .iter()
+            .filter(|e| {
+                e.path()
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+            })
+            .collect();
+        candidates.sort_by_key(|entry| entry.metadata().map(|m| m.len()).unwrap_or(u64::MAX));
+        if std::env::var_os("RLINK_ALL_VIDEOS").is_none() {
+            candidates.truncate(1);
+        }
+        for entry in candidates {
+            tested += 1;
+            println!("testing {ext} {} bytes", entry.metadata()?.len());
+            // Launch a decoder directly on a cold mount, then seek far from the start.
+            for at in ["0", "60"] {
+                let begin = std::time::Instant::now();
+                let mut child = Command::new(std::env::var_os("RLINK_FFMPEG").unwrap())
+                    .args(["-nostdin", "-v", "error", "-ss", at, "-i"])
+                    .arg(entry.path())
+                    .args(["-frames:v", "5", "-an", "-f", "framemd5", "-"])
+                    .stderr(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .spawn()?;
+                while child.try_wait()?.is_none() {
+                    if begin.elapsed() > Duration::from_secs(20) {
+                        child.kill()?;
+                        child.wait()?;
+                        anyhow::bail!("decode timeout {ext} at {at}");
+                    }
+                    thread::sleep(Duration::from_millis(80));
+                }
+                let output = child.wait_with_output()?;
+                if !output.status.success() {
+                    println!(
+                        "{}",
+                        String::from_utf8_lossy(&output.stderr)
+                            .replace(entry.path().to_str().unwrap(), "video")
+                    );
+                }
+                println!(
+                    "{ext} at {at}: {:?} {} bytes {}",
+                    begin.elapsed(),
+                    output.stdout.len(),
+                    output.status
+                );
+                assert!(output.status.success() && output.stdout.len() > 400);
+            }
+        }
+    }
+    assert!(tested > 0, "no MP4 or MKV files in the selected directory");
+    mount.stop()
+}
+
+#[test]
+fn native_share_auth_and_ranges() -> Result<()> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let dir = tempfile::tempdir()?;
+    let mut p = local(Kind::Share);
+    p.path = dir.path().display().to_string();
+    assert!(!p.uses_projection());
+    fs::write(dir.path().join("media.bin"), b"0123456789")?;
+    let mut server = Session::start(&p)?;
+    let url = format!("{}media.bin", p.address());
+    let client: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(Duration::from_secs(5)))
+        .build()
+        .into();
+    assert!(matches!(
+        client.get(&url).call(),
+        Err(ureq::Error::StatusCode(401))
+    ));
+    let auth = format!(
+        "Basic {}",
+        STANDARD.encode(format!("{}:{}", p.user, p.password))
+    );
+    for (range, expected) in [
+        ("bytes=0-3", "0123"),
+        ("bytes=5-", "56789"),
+        ("bytes=-2", "89"),
+    ] {
+        let mut response = client
+            .get(&url)
+            .header("Authorization", &auth)
+            .header("Range", range)
+            .call()?;
+        assert_eq!(response.status(), 206);
+        assert_eq!(response.body_mut().read_to_string()?, expected);
+    }
+    assert!(matches!(
+        client
+            .put(&url)
+            .header("Authorization", auth)
+            .send("blocked"),
+        Err(ureq::Error::StatusCode(403))
+    ));
+    assert_eq!(fs::read(dir.path().join("media.bin"))?, b"0123456789");
+    server.stop()?;
+    Ok(())
+}
+
+#[test]
+fn smb_engine_selection() {
+    let mut p = local(Kind::Smb);
+    p.port = 445;
+    assert!(p.native_smb() && !p.uses_projection());
+    p.readonly = true;
+    assert!(p.uses_projection());
+    p.readonly = false;
+    p.compatibility = true;
+    assert!(p.uses_projection());
+    p.compatibility = false;
+    p.inplace = true;
+    assert!(p.uses_projection());
+    p.inplace = false;
+    p.port = 1445;
+    assert!(p.uses_projection());
 }
