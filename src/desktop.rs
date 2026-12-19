@@ -1,14 +1,18 @@
 //! Windows integration. Only the UI thread owns the icon and the native menu.
 use anyhow::{Context, Result, ensure};
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use rlink::i18n as lang;
+use sha2::{Digest, Sha256};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::{env, io::ErrorKind, path::Path, sync::Arc};
 use tray_icon::{
     Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
     menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
 };
-use windows_sys::{
-    Win32::{Foundation::HWND, UI::WindowsAndMessaging::*},
-    core::w,
+#[cfg(test)]
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use windows_sys::Win32::{
+    Foundation::WAIT_OBJECT_0,
+    System::Threading::{CreateEventW, SetEvent, WaitForSingleObject},
 };
 use winreg::{
     RegKey,
@@ -18,13 +22,55 @@ use winreg::{
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const APP_NAME: &str = "RLink";
 
+pub fn open_github(url: &str) -> Result<()> {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let wide: Vec<u16> = url.encode_utf16().chain([0]).collect();
+    // Only the fixed repository URL and validated release tag URLs are passed in.
+    let result = unsafe {
+        ShellExecuteW(
+            null_mut(),
+            windows_sys::w!("open"),
+            wide.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    ensure!(result as isize > 32, lang::link_failed());
+    Ok(())
+}
+
+// Wake a hidden instance without relying on the UI framework's window class.
+pub struct RestoreEvent(OwnedHandle);
+impl RestoreEvent {
+    pub fn new(dir: &Path) -> Result<Self> {
+        let key = hex::encode(Sha256::digest(dir.as_os_str().as_encoded_bytes()));
+        let name: Vec<_> = format!(r"Local\RLink-{key}")
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let raw = unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) };
+        if raw.is_null() {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(Self(unsafe { OwnedHandle::from_raw_handle(raw) }))
+    }
+    pub fn signal(&self) -> Result<()> {
+        if unsafe { SetEvent(self.0.as_raw_handle()) } == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(())
+    }
+    pub fn wait(&self) -> bool {
+        unsafe { WaitForSingleObject(self.0.as_raw_handle(), 2000) == WAIT_OBJECT_0 }
+    }
+}
+
 fn startup_command(exe: &Path) -> Result<String> {
-    let path = exe.to_str().context("程序路径无法编码")?;
+    let path = exe.to_str().context(lang::path_encoding())?;
     let command = format!("\"{path}\" --tray");
-    ensure!(
-        command.encode_utf16().count() <= 260,
-        "程序路径太长，请移到较短的目录再开启自启动"
-    );
+    ensure!(command.encode_utf16().count() <= 260, lang::path_long());
     Ok(command)
 }
 
@@ -49,56 +95,8 @@ pub fn set_autostart(enabled: bool) -> Result<()> {
         user.open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE)?
             .delete_value(APP_NAME)?;
     }
-    ensure!(autostart()? == enabled, "无法更新开机自启动设置");
+    ensure!(autostart()? == enabled, lang::startup_update());
     Ok(())
-}
-
-fn handle(window: &gpui_kit::Window) -> Result<HWND> {
-    let RawWindowHandle::Win32(raw) = HasWindowHandle::window_handle(window)
-        .map_err(|_| anyhow::anyhow!("无法获取窗口句柄"))?
-        .as_raw()
-    else {
-        anyhow::bail!("需要 Windows 桌面")
-    };
-    Ok(raw.hwnd.get() as HWND)
-}
-
-pub fn hide(window: &gpui_kit::Window) -> Result<()> {
-    // Posting the visibility change avoids re-entering GPUI's WM_CLOSE handler.
-    if unsafe { ShowWindowAsync(handle(window)?, SW_HIDE) } == 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    Ok(())
-}
-
-fn restore(hwnd: HWND) {
-    unsafe {
-        let mode = if IsIconic(hwnd) != 0 {
-            SW_RESTORE
-        } else {
-            SW_SHOW
-        };
-        ShowWindowAsync(hwnd, mode);
-        SetForegroundWindow(hwnd);
-    }
-}
-
-pub fn show(window: &gpui_kit::Window) {
-    if let Ok(hwnd) = handle(window) {
-        restore(hwnd);
-    }
-    window.activate_window();
-}
-
-pub fn reveal_existing() -> bool {
-    // GPUI uses this class name on Windows. The caller already checked the
-    // per-user instance lock; a hidden top-level window is still discoverable.
-    let hwnd = unsafe { FindWindowW(w!("Zed::Window"), w!("RLink")) };
-    if hwnd.is_null() {
-        return false;
-    }
-    restore(hwnd);
-    true
 }
 
 #[derive(PartialEq, Eq, Debug)]
@@ -118,7 +116,7 @@ impl Action {
     fn parse(id: &str) -> Option<Self> {
         Some(match id {
             "show" => Self::Show,
-            "settings" => Self::Settings,
+            "settings" | "updates" => Self::Settings,
             "startup" => Self::Startup,
             "disconnect" => Self::StopAll,
             "quit" => Self::Quit,
@@ -152,25 +150,30 @@ pub struct Entry {
 pub struct Snapshot {
     pub entries: Vec<Entry>,
     pub startup: bool,
+    pub update: Option<String>,
     pub locked: bool,
 }
 impl Snapshot {
     fn menu(&self) -> Result<Menu> {
         let menu = Menu::new();
-        menu.append(&MenuItem::with_id("show", "显示主窗口", true, None))?;
+        menu.append(&MenuItem::with_id("show", lang::show(), true, None))?;
         menu.append(&PredefinedMenuItem::separator())?;
         if self.entries.is_empty() {
-            menu.append(&MenuItem::new("暂无已保存的连接", false, None))?;
+            menu.append(&MenuItem::new(lang::no_connections(), false, None))?;
         }
         for e in &self.entries {
             let state = if e.busy {
-                "处理中"
+                lang::busy()
             } else if e.active {
-                if e.share { "分享中" } else { "已挂载" }
+                if e.share {
+                    lang::sharing()
+                } else {
+                    lang::mounted()
+                }
             } else if e.failed {
-                "连接失败"
+                lang::failed()
             } else {
-                "未连接"
+                lang::offline()
             };
             let name = e
                 .name
@@ -183,10 +186,10 @@ impl Snapshot {
                 !self.locked && !e.busy,
             );
             let (op, label) = match (e.share, e.active) {
-                (true, true) => ("stop", "停止分享"),
-                (true, false) => ("start", "启动分享"),
-                (false, true) => ("stop", "卸载盘符"),
-                (false, false) => ("start", "挂载盘符"),
+                (true, true) => ("stop", lang::stop_share()),
+                (true, false) => ("start", lang::start_share()),
+                (false, true) => ("stop", lang::unmount_drive()),
+                (false, false) => ("start", lang::drive()),
             };
             let add = |op: &str, label: &str| {
                 sub.append(&MenuItem::with_id(
@@ -198,32 +201,45 @@ impl Snapshot {
             };
             add(op, label)?;
             if e.active {
-                add("open", "打开文件夹")?;
+                add("open", lang::open_folder())?;
                 if e.share {
-                    add("copy", "复制分享地址")?;
+                    add("copy", lang::copy_share())?;
                 }
             } else {
-                add("edit", "编辑连接")?;
+                add("edit", lang::edit_connection())?;
             }
             menu.append(&sub)?;
         }
         let idle = !self.locked && !self.entries.iter().any(|e| e.busy);
         menu.append(&MenuItem::with_id(
             "disconnect",
-            "全部断开",
+            lang::disconnect_all(),
             idle && self.entries.iter().any(|e| e.active),
             None,
         ))?;
         menu.append(&PredefinedMenuItem::separator())?;
         menu.append(&CheckMenuItem::with_id(
             "startup",
-            "开机自启动",
+            lang::startup(),
             !self.locked,
             self.startup,
             None,
         ))?;
-        menu.append(&MenuItem::with_id("settings", "设置", !self.locked, None))?;
-        menu.append(&MenuItem::with_id("quit", "退出 RLink", !self.locked, None))?;
+        if let Some(version) = &self.update {
+            menu.append(&MenuItem::with_id(
+                "updates",
+                lang::update_available(version),
+                !self.locked,
+                None,
+            ))?;
+        }
+        menu.append(&MenuItem::with_id(
+            "settings",
+            lang::settings(),
+            !self.locked,
+            None,
+        ))?;
+        menu.append(&MenuItem::with_id("quit", lang::quit(), !self.locked, None))?;
         Ok(menu)
     }
 }
@@ -234,9 +250,10 @@ pub struct Tray {
 }
 
 impl Tray {
-    pub fn new() -> Result<(Self, async_channel::Receiver<Action>)> {
+    pub fn new(wake: cpui::Waker) -> Result<(Self, async_channel::Receiver<Action>)> {
         let (tx, rx) = async_channel::unbounded();
         let left = tx.clone();
+        let click_wake = wake.clone();
         TrayIconEvent::set_event_handler(Some(move |event| {
             if matches!(
                 event,
@@ -247,11 +264,13 @@ impl Tray {
                 }
             ) {
                 let _ = left.try_send(Action::Show);
+                click_wake.wake();
             }
         }));
         MenuEvent::set_event_handler(Some(Arc::new(move |event| {
             if let Some(action) = Action::parse(event.id.as_ref()) {
                 let _ = tx.try_send(action);
+                wake.wake();
             }
         })));
         let icon = TrayIconBuilder::new()
@@ -277,9 +296,7 @@ impl Tray {
             .filter(|e| e.share && e.active)
             .count();
         self.icon.set_menu(Some(Box::new(snapshot.menu()?)));
-        let _ = self.icon.set_tooltip(Some(format!(
-            "RLink  ·  {mounts} 个已挂载  ·  {shares} 个分享中"
-        )));
+        let _ = self.icon.set_tooltip(Some(lang::tooltip(mounts, shares)));
         self.last = Some(snapshot);
         Ok(())
     }
@@ -311,10 +328,11 @@ mod tests {
     #[test]
     #[ignore = "Requires an interactive Windows desktop."]
     fn native_tray_commands() -> Result<()> {
-        let (tray, events) = Tray::new()?;
+        let (tray, events) = Tray::new(cpui::Waker::new(|| {}))?;
         let mut snapshot = Snapshot {
             locked: false,
             startup: false,
+            update: Some("0.1.1".into()),
             entries: vec![Entry {
                 id: 42,
                 name: "测试 & test".into(),
@@ -354,7 +372,8 @@ mod tests {
                     (0, Action::Show),
                     (5, Action::Startup),
                     (6, Action::Settings),
-                    (7, Action::Quit),
+                    (7, Action::Settings),
+                    (8, Action::Quit),
                 ] {
                     let id = GetMenuItemID(handle, index);
                     SendMessageW(tray.icon.window_handle(), WM_COMMAND, id as usize, 0);

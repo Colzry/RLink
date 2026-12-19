@@ -1,16 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use rlink::model;
+use rlink::{i18n as lang, model};
 mod desktop;
 mod ui;
+mod updates;
 
 use anyhow::{Context as _, Result};
-use gpui_kit::{
-    component::{Theme, ThemeMode},
-    *,
-};
+use cpui::{Bitmap, Color, Options, Theme};
 
 fn run() -> Result<()> {
     let dir = model::data_dir()?;
+    lang::Language::init(&dir);
+    let restore = desktop::RestoreEvent::new(&dir)?;
     let background = std::env::args_os().any(|a| a == "--tray");
     let lock = std::fs::File::options()
         .write(true)
@@ -19,54 +19,41 @@ fn run() -> Result<()> {
         .open(dir.join("instance.lock"))?;
     match lock.try_lock() {
         Ok(()) => {}
-        Err(std::fs::TryLockError::WouldBlock) if background || desktop::reveal_existing() => {
+        Err(std::fs::TryLockError::WouldBlock) => {
+            if !background {
+                restore.signal()?;
+            }
             return Ok(());
         }
-        Err(e) => return Err(e).context("无法获取实例锁，请检查 RLink 是否已启动"),
+        Err(e) => return Err(e).context(lang::lock_failed()),
     }
-    let profiles = model::load(&dir).context("无法读取加密配置，原文件已保留")?;
-    gpui_kit::application()
-        .with_assets(gpui_kit::assets::AllAssets)
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            gpui_kit::component::set_locale("zh-CN");
-            Theme::change(ThemeMode::Light, None, cx);
-            Theme::update(cx, |t| {
-                t.font_family = "Microsoft YaHei UI".into();
-                t.font_size = px(14.);
-                t.colors.primary = rgb(0x315fef).into();
-                t.colors.ring = rgb(0x809ffa).into();
-                t.colors.input = rgb(0xd9e0eb).into();
-            });
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
-                    cx.quit()
-                }
-            })
-            .detach();
-            let bounds = Bounds::centered(None, size(px(1080.), px(720.)), cx);
-            gpui_kit::open_window(
-                WindowOptions {
-                    show: !background,
-                    focus: !background,
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(900.), px(600.))),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("RLink".into()),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                },
-                cx,
-                move |window, cx| cx.new(|cx| ui::Workspace::new(profiles, background, window, cx)),
-            )
-            .detach_and_log_err(cx);
-            if !background {
-                cx.activate(true);
-            }
-        });
+    let profiles = model::load(&dir).context(lang::profiles_error())?;
+    let options = Options::new("RLink")
+        .size(1080, 720)
+        .centered()
+        .min_size(900, 600)
+        .theme(theme())
+        .icon(Bitmap::from_png(include_bytes!(concat!(
+            env!("OUT_DIR"),
+            "/icon.png"
+        )))?)
+        .visible(!background)
+        .focused(!background);
+    cpui::run(options, ui::Workspace::new(profiles, dir, restore)?)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
     drop(lock);
     Ok(())
+}
+
+fn theme() -> Theme {
+    let mut theme = Theme::light()
+        .with_accent(Color::hex(0x335eea))
+        .with_font_size(14)
+        .with_radius(8);
+    theme.foreground = Color::hex(0x18263f);
+    theme.muted_foreground = Color::hex(0x697994);
+    theme.border = Color::hex(0xe1e7f1);
+    theme
 }
 
 fn main() {
