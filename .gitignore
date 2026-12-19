@@ -1,5 +1,8 @@
 /target/
 /dist/
 /tools/*.exe
+/tools/*.zip
+/tools/*.msi
+/tools/*.part
 *.log
 *.pdb

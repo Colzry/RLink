@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -25,7 +26,7 @@ impl Kind {
             Self::Dav => "WebDAV",
             Self::Smb => "SMB",
             Self::Ftp => "FTP",
-            Self::Share => "本地分享",
+            Self::Share => lang::local_share(),
         }
     }
     pub fn port(self) -> u16 {
@@ -52,6 +53,8 @@ pub struct Profile {
     pub ftps: bool,
     #[serde(default)]
     pub inplace: bool,
+    #[serde(default)]
+    pub compatibility: bool,
     pub drive: String,
     pub readonly: bool,
     pub auto: bool,
@@ -112,10 +115,21 @@ impl Profile {
             domain: String::new(),
             ftps: false,
             inplace: false,
+            compatibility: false,
             drive,
             readonly: kind == Kind::Share,
             auto: false,
         }
+    }
+    pub fn native_smb(&self) -> bool {
+        self.kind == Kind::Smb
+            && self.port == 445
+            && !self.readonly
+            && !self.inplace
+            && !self.compatibility
+    }
+    pub fn uses_projection(&self) -> bool {
+        !self.share() && !self.native_smb()
     }
     pub fn share(&self) -> bool {
         self.kind == Kind::Share
@@ -123,8 +137,7 @@ impl Profile {
     // Older profiles stored the entire URL in host with port = 0. Keep accepting
     // pasted URLs, but let a non-empty port field override the embedded port.
     pub fn dav_url(&self) -> Result<url::Url> {
-        let mut url = url::Url::parse(&self.host)
-            .context("请输入完整的 WebDAV 地址，例如 https://nas.example/dav/")?;
+        let mut url = url::Url::parse(&self.host).context(lang::full_url())?;
         ensure!(
             matches!(url.scheme(), "https" | "http")
                 && url.host().is_some()
@@ -132,13 +145,13 @@ impl Profile {
                 && url.password().is_none()
                 && url.query().is_none()
                 && url.fragment().is_none(),
-            "请使用 HTTP 或 HTTPS 地址，账号和密码请单独填写，不支持查询参数和片段"
+            lang::invalid_url()
         );
         if self.port != 0 {
             url.set_port(Some(self.port))
-                .map_err(|_| anyhow::anyhow!("无法设置 WebDAV 端口"))?;
+                .map_err(|_| anyhow::anyhow!(lang::invalid_port()))?;
         }
-        ensure!(url.port() != Some(0), "端口范围为 1 – 65535");
+        ensure!(url.port() != Some(0), lang::bad_port());
         Ok(url)
     }
     pub fn dav_fields(&self) -> Result<(String, String)> {
@@ -170,7 +183,7 @@ impl Profile {
         }
     }
     pub fn validate(&self) -> Result<()> {
-        ensure!(!self.name.trim().is_empty(), "请填写名称");
+        ensure!(!self.name.trim().is_empty(), lang::name_required());
         for field in [
             &self.name,
             &self.host,
@@ -179,28 +192,25 @@ impl Profile {
             &self.password,
             &self.domain,
         ] {
-            ensure!(
-                !field.chars().any(char::is_control),
-                "输入中不能含有换行符或控制字符"
-            );
+            ensure!(!field.chars().any(char::is_control), lang::control_chars());
         }
         if !self.share() {
             ensure!(
                 self.drive.len() == 2
                     && self.drive.ends_with(':')
                     && self.drive.as_bytes()[0].is_ascii_uppercase(),
-                "请选择有效盘符"
+                lang::drive_required()
             );
         }
         if self.kind != Kind::Dav {
-            ensure!(self.port > 0, "端口范围为 1 – 65535")
+            ensure!(self.port > 0, lang::bad_port())
         }
         match self.kind {
             Kind::Dav => {
                 self.dav_url()?;
                 ensure!(
                     self.password.is_empty() || !self.user.is_empty(),
-                    "请填写用户名"
+                    lang::user_required()
                 );
             }
             Kind::Smb | Kind::Ftp => {
@@ -208,43 +218,38 @@ impl Profile {
                     !self.host.is_empty()
                         && !self.host.contains([':', '/', '\\', '@', ' ', '?', '#'])
                         && url::Host::parse(&self.host).is_ok(),
-                    "请输入主机名或 IPv4 地址，端口和目录请单独填写"
+                    lang::host_required()
                 );
                 ensure!(
-                    !self.path.split('/').any(|s| matches!(s, "." | "..")),
-                    "请填写不含 . 或 .. 的远程目录"
+                    !self.path.contains(['\\', ':'])
+                        && !self.path.split('/').any(|s| matches!(s, "." | "..")),
+                    lang::invalid_path()
                 );
                 if self.kind == Kind::Smb {
                     ensure!(
                         !self.path.trim_matches('/').is_empty(),
-                        "请填写 SMB 共享名，可附带子目录"
+                        lang::share_required()
                     );
                 }
-                ensure!(
-                    !self.user.is_empty(),
-                    "请填写用户名，FTP 匿名登录可填 anonymous"
-                );
+                ensure!(!self.user.is_empty(), lang::ftp_user_required());
             }
             Kind::Share => {
                 ensure!(
                     self.host
                         .parse::<Ipv4Addr>()
                         .is_ok_and(|ip| ip.is_private() || ip == Ipv4Addr::LOCALHOST),
-                    "请选择本机或局域网 IPv4 地址"
+                    lang::local_ip()
                 );
                 ensure!(
                     Path::new(&self.path).is_absolute()
                         && self.path.as_bytes().get(1) == Some(&b':'),
-                    "请选择本地文件夹"
+                    lang::folder_required()
                 );
                 ensure!(
                     !self.user.is_empty() && !self.user.contains(':'),
-                    "分享需要用户名，且不能包含冒号"
+                    lang::share_user()
                 );
-                ensure!(
-                    self.password.chars().count() >= 8,
-                    "请设置至少 8 位分享密码"
-                );
+                ensure!(self.password.chars().count() >= 8, lang::share_password());
             }
         }
         Ok(())
@@ -290,7 +295,7 @@ fn dpapi(data: &mut [u8], encrypt: bool) -> Result<Vec<u8>> {
 }
 
 pub fn data_dir() -> Result<PathBuf> {
-    let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA").context("无法定位本地数据目录")?)
+    let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA").context(lang::data_missing())?)
         .join("RLink");
     fs::create_dir_all(&dir)?;
     Ok(dir)
