@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n as lang;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     net::{TcpStream, ToSocketAddrs},
     time::Duration,
@@ -8,7 +9,10 @@ use suppaftp::{
     NativeTlsConnector, NativeTlsFtpStream, list::ListParser, native_tls::TlsConnector,
     types::FileType,
 };
-pub struct Ftp(pub Profile);
+pub struct Ftp {
+    profile: Profile,
+    restart: AtomicBool,
+}
 fn socket(addr: std::net::SocketAddr) -> std::io::Result<TcpStream> {
     let s = TcpStream::connect_timeout(&addr, Duration::from_secs(10))?;
     s.set_read_timeout(Some(Duration::from_secs(30)))?;
@@ -16,8 +20,14 @@ fn socket(addr: std::net::SocketAddr) -> std::io::Result<TcpStream> {
     Ok(s)
 }
 impl Ftp {
+    pub fn new(profile: Profile) -> Self {
+        Self {
+            profile,
+            restart: AtomicBool::new(false),
+        }
+    }
     fn session(&self) -> Result<NativeTlsFtpStream> {
-        let p = &self.0;
+        let p = &self.profile;
         let mut addresses = (p.host.as_str(), p.port).to_socket_addrs()?;
         let stream = addresses
             .find_map(|addr| socket(addr).ok())
@@ -67,14 +77,30 @@ impl Remote for Ftp {
                 });
             }
         }
+        if path.is_empty() {
+            // resume_transfer only queues REST. Probe it on this disposable
+            // listing connection before selecting the Windows hydration policy.
+            let supported = ftp
+                .custom_command("REST 1", &[suppaftp::Status::RequestFilePending])
+                .is_ok();
+            self.restart.store(supported, Ordering::Release);
+        }
         Ok(items)
     }
-    fn reader(&self, path: &str, offset: u64) -> Result<Box<dyn Read + Send>> {
+    fn random_access(&self) -> bool {
+        self.restart.load(Ordering::Acquire)
+    }
+    fn reader(&self, path: &str, offset: u64, _: u64) -> Result<Stream> {
         let mut ftp = self.session()?;
         if offset > 0 {
             ftp.resume_transfer(offset.try_into()?)?
         }
-        Ok(Box::new(ftp.retr_as_stream(path)?))
+        let data = ftp.retr_as_stream(path)?;
+        // Each RETR has a disposable control connection. On a seek, dropping
+        // the transfer must not wait for a 226 reply the server may never send
+        // for an interrupted download. The separate data socket stays blocking.
+        ftp.get_ref().set_nonblocking(true)?;
+        Ok(Stream::continuous(data))
     }
     fn put(&self, path: &str, mut file: File) -> Result<()> {
         self.session()?.put_file(path, &mut file)?;

@@ -2,7 +2,10 @@ use super::*;
 use crate::i18n as lang;
 use anyhow::Context;
 use serde::Deserialize;
-use std::{io, time::Duration};
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 use ureq::{
     Body,
     http::{Request, Response, request::Builder},
@@ -40,6 +43,7 @@ pub struct Dav {
     base: Url,
     auth: Option<String>,
     http: ureq::Agent,
+    ignores_end: AtomicBool,
 }
 impl Dav {
     pub fn new(p: &Profile) -> Result<Self> {
@@ -65,6 +69,7 @@ impl Dav {
         Ok(Self {
             base,
             http,
+            ignores_end: AtomicBool::new(false),
             auth: (!p.user.is_empty()).then(|| crate::engine::auth(p)),
         })
     }
@@ -176,33 +181,55 @@ impl Remote for Dav {
         }
         Ok(entries)
     }
-    fn reader(&self, path: &str, offset: u64) -> Result<Box<dyn Read + Send>> {
-        // Never request a bounded prefix: some servers ignore bytes=0-N.
-        let mut b = self.req("GET", path);
-        if offset > 0 {
-            b = b.header("Range", format!("bytes={offset}-"));
-        }
-        let res = self.send(b, ())?;
-        if res.status() == 206 {
-            let range = res
-                .headers()
-                .get("Content-Range")
-                .context(lang::missing_range())?
-                .to_str()?;
-            ensure!(
-                range.starts_with(&format!("bytes {offset}-")),
-                lang::wrong_offset()
-            );
-        }
-        let skip = offset != 0 && res.status() == 200;
-        let mut stream = res.into_body().into_reader();
-        if skip {
-            ensure!(
-                io::copy(&mut stream.by_ref().take(offset), &mut io::sink())? == offset,
-                lang::changed()
-            );
-        }
-        Ok(Box::new(stream))
+    fn reader(&self, path: &str, offset: u64, end: u64) -> Result<Stream> {
+        ensure!(end > offset, lang::wrong_offset());
+        // Some servers send the entire remainder even when Content-Range
+        // claims a bounded response. Ask those for a resumable stream instead.
+        let open = self.ignores_end.load(Ordering::Relaxed);
+        let range = if open {
+            format!("bytes={offset}-")
+        } else {
+            format!("bytes={offset}-{}", end - 1)
+        };
+        let res = self.send(self.req("GET", path).header("Range", range), ())?;
+        let len = res
+            .headers()
+            .get("Content-Length")
+            .and_then(|h| h.to_str().ok()?.parse::<u64>().ok());
+        let response_end = match res.status().as_u16() {
+            206 => {
+                let value = res
+                    .headers()
+                    .get("Content-Range")
+                    .context(lang::missing_range())?
+                    .to_str()?;
+                let (start, last) = value
+                    .strip_prefix("bytes ")
+                    .and_then(|s| s.split_once('/'))
+                    .and_then(|(span, _)| span.split_once('-'))
+                    .context(lang::wrong_offset())?;
+                let stop = last
+                    .parse::<u64>()?
+                    .checked_add(1)
+                    .context(lang::wrong_offset())?;
+                ensure!(
+                    start.parse::<u64>()? == offset && stop > offset,
+                    lang::wrong_offset()
+                );
+                if !open && (stop > end || len.is_some_and(|n| n > stop - offset)) {
+                    self.ignores_end.store(true, Ordering::Relaxed);
+                }
+                stop
+            }
+            200 if offset == 0 => len.unwrap_or(u64::MAX),
+            // Never download and discard an entire video prefix on seek.
+            200 => anyhow::bail!(lang::range_unsupported()),
+            _ => anyhow::bail!(lang::wrong_offset()),
+        };
+        Ok(Stream::Sequential {
+            data: Box::new(res.into_body().into_reader()),
+            end: response_end,
+        })
     }
     fn put(&self, path: &str, file: File) -> Result<()> {
         self.send(

@@ -37,7 +37,9 @@ windows = {version="0.62.2",features=["Win32_Storage_CloudFilters","Win32_Storag
 suppaftp = { version = "13.1",features=["native-tls"] }
 quick-xml = {version="0.39",features=["serialize"]}
 percent-encoding = "2"
+smb-rpc = "0.13"
 smb = {version = "0.13", default-features=false,features=["multi_threaded","sign","encrypt","std-fs-impls"]}
+rayon = "1"
 
 [profile.dev]
 debug = 0

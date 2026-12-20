@@ -15,9 +15,10 @@ use cloud_filter::{
     utility::{FileTime, WriteAt},
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
     io::Read,
+    ops::Range,
     os::windows::{
         fs::{MetadataExt, OpenOptionsExt},
         process::CommandExt,
@@ -29,7 +30,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use windows::{
     Win32::Storage::CloudFilters::*,
@@ -181,7 +182,20 @@ fn check_entry(path: &Path, m: &fs::Metadata) -> Result<()> {
     ensure!(info.dwReserved0 & !0xf000 == 0x9000001a, lang::no_links());
     Ok(())
 }
+// SMB can share one handle across offsets. FTP needs separate transfers for
+// the player and Windows' outstanding probes at the previous position.
+struct Cursor {
+    id: i64,
+    path: String,
+    next: u64,
+    stream: remote::Stream,
+    last_use: Instant,
+}
 struct Shared {
+    idle: Mutex<VecDeque<Cursor>>,
+    reader_limit: usize,
+    smb: Option<Mutex<SmbReads>>,
+    spare: Mutex<Vec<u8>>,
     root: PathBuf,
     remote: Arc<dyn Remote>,
     readonly: bool,
@@ -191,6 +205,50 @@ struct Shared {
     error: Mutex<Option<String>>,
 }
 impl Shared {
+    fn reader_at(&self, id: i64, path: &str, offset: u64) -> Option<remote::Stream> {
+        let mut idle = self.idle.lock().unwrap();
+        if let Some(idx) = idle
+            .iter()
+            .position(|c| c.id == id && c.path == path && (c.next == offset || self.smb.is_some()))
+        {
+            if let Some(reader) = idle[idx].stream.fork_at(offset) {
+                idle[idx].last_use = Instant::now();
+                return Some(reader);
+            }
+            return idle.remove(idx).map(|c| c.stream);
+        }
+        if idle.len() >= self.reader_limit {
+            let old = idle.pop_front();
+            drop(idle);
+            drop(old);
+        }
+        None
+    }
+    fn save_reader(&self, cursor: Cursor) {
+        let mut idle = self.idle.lock().unwrap();
+        idle.push_back(cursor);
+        if idle.len() > self.reader_limit {
+            let old = idle.pop_front();
+            drop(idle);
+            drop(old);
+        }
+    }
+    fn close_reader(&self) {
+        let old = std::mem::take(&mut *self.idle.lock().unwrap());
+        drop(old);
+    }
+    fn expire_reader(&self) {
+        let mut idle = self.idle.lock().unwrap();
+        let mut old = Vec::new();
+        while idle
+            .front()
+            .is_some_and(|c| c.last_use.elapsed() >= Duration::from_secs(4))
+        {
+            old.push(idle.pop_front().unwrap());
+        }
+        drop(idle);
+        drop(old);
+    }
     fn relative(&self, path: &Path) -> Result<String> {
         let rel = path
             .strip_prefix(&self.root)?
@@ -300,6 +358,7 @@ impl Shared {
             return Ok(());
         }
         self.make_parents(new)?;
+        self.close_reader();
         self.remote.rename(old, new)?;
         let mut index = self.index.lock().unwrap();
         let rename = |key: String| {
@@ -325,6 +384,7 @@ impl Shared {
             !dir || self.remote.list(path)?.is_empty(),
             lang::not_empty(path)
         );
+        self.close_reader();
         self.remote.delete(path, dir)
     }
     fn delete(&self, path: &str) -> Result<()> {
@@ -426,6 +486,7 @@ impl Shared {
                         }
                         .with_context(|| lang::fetch_error(&path))?;
                     }
+                    self.close_reader();
                     self.remote
                         .put(&path, file)
                         .with_context(|| lang::upload_error(&path))?;
@@ -466,15 +527,55 @@ impl Shared {
         })
     }
 }
-const READ_AHEAD: usize = 1024 * 1024;
+const READ_AHEAD: usize = 128 * 1024;
+const MAX_BLOCK: usize = 256 * 1024;
 const PAGE: usize = 4096;
+const SMB_WINDOW: usize = 512 * 1024;
+
+#[derive(Default)]
+struct SmbReads {
+    next: Option<(i64, u64)>,
+    blocks: VecDeque<(i64, Range<u64>)>,
+}
+impl SmbReads {
+    fn window(&mut self, id: i64, required: &Range<u64>, optional: Range<u64>, size: u64) -> u64 {
+        // Windows can keep asking for individual pages at the old position
+        // after a seek. Don't turn those probes into continuous prefetch.
+        if required.end - required.start <= PAGE as u64 {
+            return required.end.min(size);
+        }
+        let sequential = self.next.is_some_and(|(file, pos)| {
+            file == id && required.start >= pos && required.start - pos <= READ_AHEAD as u64
+        });
+        let ahead = if sequential { SMB_WINDOW } else { READ_AHEAD };
+        let end = fetch_end(required.clone(), optional, size, ahead);
+        self.next = Some((id, end));
+        end
+    }
+
+    // Validation can start inside write_at. Record only complete SMB blocks
+    // ready for transfer. Eviction falls back to Windows' exact request.
+    fn track(&mut self, id: i64, block: Range<u64>) {
+        if self.blocks.len() == 16 {
+            self.blocks.pop_front();
+        }
+        self.blocks.push_back((id, block));
+    }
+    fn take_block(&mut self, id: i64, range: &Range<u64>) -> Option<Range<u64>> {
+        let idx = self.blocks.iter().rposition(|(file, block)| {
+            *file == id && block.start == range.start && block.end >= range.end
+        })?;
+        self.blocks.remove(idx).map(|(_, block)| block)
+    }
+}
+
 fn cancelled(error: &windows::core::Error) -> bool {
     error.code() == windows::core::HRESULT::from_win32(ERROR_CLOUD_FILE_REQUEST_CANCELED)
 }
 
 // Do not hydrate a gap or read past the range Windows allows us to prefetch.
-fn fetch_end(required: std::ops::Range<u64>, optional: std::ops::Range<u64>, size: u64) -> u64 {
-    let ahead = required.start.saturating_add(READ_AHEAD as u64);
+fn fetch_end(required: Range<u64>, optional: Range<u64>, size: u64, ahead: usize) -> u64 {
+    let ahead = required.start.saturating_add(ahead as u64);
     let end = if optional.start <= required.end {
         required.end.max(optional.end.min(ahead))
     } else {
@@ -486,11 +587,26 @@ struct Provider(Arc<Shared>);
 impl SyncFilter for Provider {
     fn validate_data(
         &self,
-        _: Request,
+        r: Request,
         t: ticket::ValidateData,
         i: info::ValidateData,
     ) -> CResult<()> {
-        match t.pass(i.file_range()) {
+        let range = i.file_range();
+        // Acknowledge the whole transferred block once instead of round-tripping
+        // through the filter for every 4 KiB page of the same read.
+        if let Some(smb) = &self.0.smb {
+            let block = smb.lock().unwrap().take_block(r.file_id(), &range);
+            if let Some(block) = block
+                && block.end > range.end
+            {
+                match t.pass(block) {
+                    Ok(()) => return Ok(()),
+                    Err(e) if cancelled(&e) => return Ok(()),
+                    Err(_) => {} // The platform may have invalidated the extra pages.
+                }
+            }
+        }
+        match t.pass(range) {
             Err(e) if cancelled(&e) => Ok(()),
             result => self.0.report(result.map_err(Into::into)),
         }
@@ -500,19 +616,66 @@ impl SyncFilter for Provider {
             let path = self.0.relative(&r.path())?;
             let range = info.required_file_range();
             let mut pos = range.start;
-            let end = fetch_end(range, info.optional_file_range(), r.file_size());
+            let id = r.file_id();
+            let optional = info.optional_file_range();
+            let (end, limit) = match &self.0.smb {
+                Some(smb) => (
+                    smb.lock()
+                        .unwrap()
+                        .window(id, &range, optional, r.file_size()),
+                    SMB_WINDOW,
+                ),
+                None => (
+                    fetch_end(range, optional, r.file_size(), READ_AHEAD),
+                    MAX_BLOCK,
+                ),
+            };
             if pos >= end {
                 return Ok(());
             }
-            let mut stream = self.0.remote.reader(&path, pos)?;
-            let len = (end - pos).min(READ_AHEAD as u64) as usize;
-            let mut storage = vec![0u8; len + PAGE];
+            let mut stream = self.0.reader_at(id, &path, pos);
+            let len = (end - pos).min(limit as u64) as usize;
+            // Reuse the aligned transfer buffer without holding a lock during I/O.
+            let mut storage = std::mem::take(&mut *self.0.spare.lock().unwrap());
+            if storage.len() < len + PAGE {
+                storage.resize(len + PAGE, 0);
+            }
             let aligned = storage.as_ptr().align_offset(PAGE);
             let buf = &mut storage[aligned..aligned + len];
             while pos < end {
                 let n = (end - pos).min(buf.len() as u64) as usize;
-                stream.read_exact(&mut buf[..n])?;
+                let mut filled = 0;
+                while filled < n {
+                    let at = pos + filled as u64;
+                    let reused = stream.is_some();
+                    let mut source = match stream.take() {
+                        Some(s) => s,
+                        None => self.0.remote.reader(&path, at, pos + n as u64)?,
+                    };
+                    ensure!(source.end() > at, lang::changed());
+                    let count = (source.end() - at).min((n - filled) as u64) as usize;
+                    if let Err(e) = source.read_exact(&mut buf[filled..filled + count]) {
+                        // A server may have closed a paused connection. Retry from
+                        // the original offset once, overwriting any partial bytes.
+                        if reused && self.0.remote.random_access() {
+                            continue;
+                        }
+                        return Err(e.into());
+                    }
+                    filled += count;
+                    if at + (count as u64) < source.end() {
+                        stream = Some(source);
+                    }
+                }
+                let block = pos..pos + n as u64;
+                let batch = self.0.smb.as_ref().filter(|_| n > PAGE);
+                if let Some(smb) = batch {
+                    smb.lock().unwrap().track(id, block.clone());
+                }
                 if let Err(e) = t.write_at(&buf[..n], pos) {
+                    if let Some(smb) = batch {
+                        smb.lock().unwrap().take_block(id, &block);
+                    }
                     // A player may cancel pending reads on seek. Never fail its newer request.
                     if cancelled(&e) {
                         return Ok(());
@@ -520,6 +683,18 @@ impl SyncFilter for Provider {
                     return Err(e.into());
                 }
                 pos += n as u64;
+            }
+            *self.0.spare.lock().unwrap() = storage;
+            if (pos < r.file_size() || self.0.smb.is_some())
+                && let Some(stream) = stream
+            {
+                self.0.save_reader(Cursor {
+                    id,
+                    path,
+                    next: pos,
+                    stream,
+                    last_use: Instant::now(),
+                });
             }
             Ok(())
         })())
@@ -576,10 +751,18 @@ impl Mount {
             .prefix(&format!("{}-", p.id))
             .tempdir_in(cache)?;
         let root = temp.path().to_owned();
-        let registration = Registration::register(&root, p.kind != crate::model::Kind::Ftp)?;
+        let registration = Registration::register(&root, remote.random_access())?;
         let shared = Arc::new(Shared {
             root,
+            reader_limit: if p.kind == crate::model::Kind::Ftp && remote.random_access() {
+                2
+            } else {
+                1
+            },
             remote,
+            idle: Mutex::default(),
+            smb: (p.kind == crate::model::Kind::Smb).then(Mutex::default),
+            spare: Mutex::default(),
             readonly: p.readonly,
             index: Mutex::default(),
             writes: Mutex::new(()),
@@ -588,14 +771,22 @@ impl Mount {
         });
         let connection = Session::new().connect(&shared.root, Provider(shared.clone()))?;
         shared.populate("", entries, None)?;
-        if p.readonly {
+        let server_root = p.kind == crate::model::Kind::Smb && p.path.trim_matches('/').is_empty();
+        if p.readonly || server_root {
             let acl =
                 PathBuf::from(std::env::var_os("SystemRoot").context(lang::system_missing())?)
                     .join("System32/icacls.exe");
             let status = std::process::Command::new(acl)
                 .creation_flags(0x08000000)
                 .arg(&shared.root)
-                .args(["/deny", "*S-1-1-0:(CI)(WD,AD)"])
+                .args([
+                    "/deny",
+                    if p.readonly {
+                        "*S-1-1-0:(CI)(WD,AD)"
+                    } else {
+                        "*S-1-1-0:(WD,AD)"
+                    },
+                ])
                 .output()?;
             ensure!(status.status.success(), lang::acl_error());
         }
@@ -607,6 +798,7 @@ impl Mount {
         let worker = thread::spawn(move || {
             while let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(Duration::from_secs(2))
             {
+                state.expire_reader();
                 if state.dirty.swap(false, Ordering::AcqRel)
                     && let Err(e) = state.sync(None)
                 {
@@ -636,6 +828,7 @@ impl Mount {
             let _ = handle.join();
         }
         self.connection.take();
+        self.shared.close_reader();
         self.registration.take();
     }
     pub fn stop(&mut self) -> Result<()> {
@@ -656,5 +849,44 @@ impl Mount {
 impl Drop for Mount {
     fn drop(&mut self) {
         self.disconnect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smb_prefetch_follows_the_player_and_stays_within_windows_ranges() {
+        let mut reads = SmbReads::default();
+        let size = 20_000_000_000;
+        let window = |reads: &mut SmbReads, id, start, len| {
+            reads.window(id, &(start..start + len), start + len..size, size)
+        };
+        let first = window(&mut reads, 1, 0, 65536);
+        assert_eq!(first, READ_AHEAD as u64);
+        let next = window(&mut reads, 1, first, 65536);
+        assert_eq!(next - first, SMB_WINDOW as u64);
+        let seek = 12 * 1024 * 1024 * 1024;
+        let new_pos = window(&mut reads, 1, seek, 65536);
+        assert_eq!(new_pos - seek, READ_AHEAD as u64);
+        // A single-page request at the old position cannot restart the old stream.
+        assert_eq!(window(&mut reads, 1, next, 4096), next + 4096);
+        let end = window(&mut reads, 1, new_pos, 65536);
+        assert_eq!(end - new_pos, SMB_WINDOW as u64);
+        assert_eq!(window(&mut reads, 2, end, 65536) - end, READ_AHEAD as u64);
+        assert_eq!(reads.window(1, &(0..8192), 16384..size, size), 8192);
+        assert_eq!(reads.window(1, &(0..8192), 8192..12288, size), 12288);
+        assert_eq!(reads.window(1, &(0..8192), 8192..16384, 12123), 12123);
+    }
+
+    #[test]
+    fn smb_validation_is_scoped_to_one_file_and_one_completed_block() {
+        let mut reads = SmbReads::default();
+        reads.track(1, 0..131072);
+        assert_eq!(reads.take_block(2, &(0..4096)), None);
+        assert_eq!(reads.take_block(1, &(0..262144)), None);
+        assert_eq!(reads.take_block(1, &(0..4096)), Some(0..131072));
+        assert_eq!(reads.take_block(1, &(0..4096)), None);
     }
 }

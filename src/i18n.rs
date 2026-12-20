@@ -244,6 +244,9 @@ messages! {
     host_required => "Enter a hostname or IPv4 address. Enter the port and folder separately.", "请输入主机名或 IPv4 地址，端口和目录请单独填写";
     invalid_path => "Enter a remote folder without . or .. segments.", "请填写不含 . 或 .. 的远程目录";
     share_required => "Enter the SMB share name and an optional subfolder.", "请填写 SMB 共享名，可附带子目录";
+    smb_list_failed => "Cannot list SMB shares. Enter a share name or check permissions.", "无法列出 SMB 共享，请填写共享名或检查权限。";
+    smb_root_locked => "Choose a folder inside a share. Share roots cannot be modified or moved across shares.", "请在共享内操作，不能修改共享根目录或跨共享重命名。";
+    range_unsupported => "This server ignored the seek request. Enable HTTP Range on the WebDAV server.", "服务器忽略了跳转请求，请在 WebDAV 服务器上启用 HTTP Range。";
     ftp_user_required => "Enter a username. For anonymous FTP, use anonymous.", "请填写用户名，FTP 匿名登录可填 anonymous";
     local_ip => "Choose a local or private IPv4 address.", "请选择本机或局域网 IPv4 地址";
     folder_required => "Choose a local folder.", "请选择本地文件夹";
