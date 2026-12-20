@@ -46,12 +46,12 @@ RLink uses Windows drive mapping and Cloud Files, with no additional mount drive
 
 ### Linux and macOS
 
-The v0.1.0 downloads on GitHub are Windows packages. [Build from source](#build-from-source) for Linux or macOS. RLink uses its own protocol clients on these platforms. No platform requires rclone.
+The v0.1.0 downloads on GitHub are Windows packages. For Linux or macOS, download [Actions artifacts](#automated-builds) or [build from source](#build-from-source). RLink uses its own protocol clients on these platforms. No platform requires rclone.
 
 | Platform | Requirements | Verification |
 | --- | --- | --- |
 | Linux | A graphical desktop, FUSE 3, access to `/dev/fuse`, `xdg-open`, a Secret Service keyring and fonts. Tray integration requires a StatusNotifierItem host. | Tested mounting, seeking and writing with all three protocols, WebDAV sharing and offscreen rendering on an x86_64 Linux VM. |
-| macOS 13+ | Install and enable [macFUSE](https://macfuse.github.io/). Allow RLink to use Keychain when saving connections. | Compile checks passed for Apple silicon and Intel. Native testing is pending. |
+| macOS 13+ | Install and enable [macFUSE](https://macfuse.github.io/). Allow RLink to use Keychain when saving connections. | Both DMGs passed image, signature and architecture checks. Mounting on a Mac is pending. |
 
 Keep the suggested directory (such as `~/RLink/Mount-1`) or choose an empty folder. Enter an absolute path when typing it manually. Avoid nested mounts. RLink removes only empty mount points it created when unmounting. Linux desktops without a tray use the quit flow when closing the window. Start at sign-in uses XDG Autostart on Linux and a LaunchAgent on macOS.
 
@@ -106,6 +106,19 @@ Linux stores data in `$XDG_DATA_HOME/rlink` or `~/.local/share/rlink`. macOS use
 - For WebDAV, FTP and built-in SMB mounts, close editors before unmounting. If an upload fails, the drive stays mounted. Check **Activity log**, resolve the error and try again. After an unexpected shutdown, check the cache for unsent files before deleting anything.
 - Remount a cached drive to see changes made on another device. Avoid concurrent edits to the same file. Windows filename restrictions apply.
 - For SMB account conflicts, use the same account as the existing Windows connection or enable **Compatibility mode**. Read-only SMB mounts and custom ports also use the built-in client.
+
+## Automated builds
+
+Sign in to GitHub, open a successful [Build packages](https://github.com/Colzry/RLink/actions/workflows/packages.yml) run and download the relevant ZIP under **Artifacts**. Each archive includes `SHA256SUMS` and is retained for 14 days.
+
+| Artifact | Contents |
+| --- | --- |
+| RLink-Windows-x64 | Portable EXE, setup EXE and MSI |
+| RLink-Linux-x64 | Debian / Ubuntu DEB and portable tar.gz |
+| RLink-macOS-Intel | x86_64 DMG for Intel Macs |
+| RLink-macOS-Apple-Silicon | arm64 DMG for Apple silicon Macs |
+
+Pushes to `main`, pull requests targeting `main` and `v*` tags trigger builds. Maintainers can also select **Run workflow**. The workflow leaves GitHub Releases unchanged. Both Mac builds are ad hoc signed, have no Apple notarization and require a separate macFUSE installation.
 
 ## Build from source
 

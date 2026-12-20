@@ -46,12 +46,12 @@ RLink 使用 Windows 自带的盘符映射和云文件功能，无需安装额�
 
 ### Linux 与 macOS
 
-当前 GitHub 上的 v0.1.0 安装包适用于 Windows。Linux 和 macOS 请[从源码构建](#从源码构建)。三个平台都不依赖 rclone。
+当前 GitHub 上的 v0.1.0 安装包适用于 Windows。Linux 和 macOS 可下载 [Actions 构建产物](#自动构建)或[从源码构建](#从源码构建)。三个平台都不依赖 rclone。
 
 | 平台 | 运行条件 | 测试情况 |
 | --- | --- | --- |
 | Linux | 图形桌面、FUSE 3、可访问的 `/dev/fuse`、`xdg-open`、Secret Service 密钥环和字体。系统托盘需支持 StatusNotifierItem | 在 x86_64 Linux 虚拟机中验证了三种协议的挂载和读写、本地分享与离屏渲染 |
-| macOS 13+ | 安装并按提示启用 [macFUSE](https://macfuse.github.io/)，保存连接时允许 RLink 访问钥匙串 | Apple 芯片和 Intel 目标已通过编译检查，待 Mac 实机验证 |
+| macOS 13+ | 安装并按提示启用 [macFUSE](https://macfuse.github.io/)，保存连接时允许 RLink 访问钥匙串 | Apple 芯片和 Intel 的 DMG 均已通过镜像、签名和架构检查，待实机验证挂载 |
 
 Linux 和 macOS 使用内置协议客户端。挂载时可保留自动生成的目录（如 `~/RLink/Mount-1`），或选择空目录。手动输入时请用绝对路径。挂载目录不能相互嵌套。正常卸载时，仅清理本次自动创建的空挂载点。Linux 桌面没有可用托盘时，关闭窗口将走退出流程。登录启动分别使用 XDG Autostart 和 LaunchAgent。
 
@@ -106,6 +106,19 @@ Linux 默认数据目录为 `~/.local/share/rlink`，也支持 `$XDG_DATA_HOME/r
 - WebDAV、FTP 和内置 SMB 挂载会在后台写回改动。卸载前请先关闭正在编辑的文件。上传失败时盘符会保留，可查看「运行日志」，解决问题后再次卸载。异常退出后，清理缓存前请先检查是否有未上传的文件。
 - 其他设备修改了文件时，重新挂载即可刷新已缓存的目录。避免同时在多台设备编辑同一个文件。文件名需符合 Windows 命名规则。
 - SMB 提示账号冲突时，可使用 Windows 已连接的账号，或开启「兼容模式」。只读 SMB 和非标准端口也会使用内置客户端。
+
+## 自动构建
+
+在 [Build packages](https://github.com/Colzry/RLink/actions/workflows/packages.yml) 选择成功的运行记录，登录 GitHub 后从 **Artifacts** 下载安装包。每份压缩包都包含 `SHA256SUMS`，保留 14 天。
+
+| 构建产物 | 内容 |
+| --- | --- |
+| RLink-Windows-x64 | 免安装 EXE、安装向导 EXE、MSI |
+| RLink-Linux-x64 | Debian / Ubuntu 的 DEB 和 tar.gz 免安装版 |
+| RLink-macOS-Intel | Intel Mac 的 x86_64 DMG |
+| RLink-macOS-Apple-Silicon | Apple 芯片 Mac 的 arm64 DMG |
+
+推送到 `main`、提交面向 `main` 的拉取请求或推送 `v*` 标签时会触发构建。维护者也可选择 **Run workflow** 手动运行。工作流不会自动发布 Release。两个 Mac 版本都使用临时签名，未做 Apple 公证，需要另装 macFUSE。
 
 ## 从源码构建
 
