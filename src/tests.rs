@@ -103,13 +103,50 @@ fn dav_external_reader() -> Result<()> {
     Ok(())
 }
 
+fn allocated_bytes(path: &Path) -> Result<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetCompressedFileSizeW;
+    let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut high = 0;
+    let low = unsafe { GetCompressedFileSizeW(path.as_ptr(), &mut high) };
+    if low == u32::MAX {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(((high as u64) << 32) | low as u64)
+}
+
 fn roundtrip(p: &Profile, folder: &Path) -> Result<()> {
     fs::write(folder.join("source.txt"), b"source")?;
+    let mut video = vec![0u8; 32 * 1024 * 1024];
+    getrandom::fill(&mut video).unwrap();
+    fs::write(folder.join("probe.mp4"), &video)?;
     let cache = tempfile::tempdir()?;
     let mut mount = Session::start_in(p, cache.path().into())?;
     let drive = format!(r"{}\", p.drive);
     println!("{} mounted at {drive}", p.kind.label());
     let root = Path::new(&drive);
+    {
+        use std::io::{Read, Seek, SeekFrom};
+        let path = root.join("probe.mp4");
+        let mut f = fs::File::open(&path)?;
+        let mut block = vec![0; 65536];
+        for at in [0, video.len() - block.len(), 11_000_003, 0, 131072, 262144] {
+            f.seek(SeekFrom::Start(at as u64))?;
+            f.read_exact(&mut block)?;
+            assert!(
+                block == video[at..at + block.len()],
+                "{} offset {at}",
+                p.kind.label()
+            );
+        }
+        let used = allocated_bytes(&path)?;
+        println!(
+            "{} probe allocated {used} of {} bytes",
+            p.kind.label(),
+            video.len()
+        );
+        assert!(used > 0 && used < video.len() as u64 / 4);
+    }
     assert_eq!(fs::read(root.join("source.txt"))?, b"source");
     assert!(Session::start(p).is_err(), "refuse an occupied drive");
     if p.kind == Kind::Dav {
@@ -247,59 +284,79 @@ impl Drop for Fixture {
     }
 }
 
-#[test]
-#[ignore = "Requires Node.js and the loopback FTP fixture. Run serially."]
-fn ftp() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+fn ftp_fixture(folder: &Path) -> Result<(Profile, Fixture)> {
     let mut p = local(Kind::Ftp);
     p.password = "ftp-test-password".into();
-    let _ftp = Fixture(
+    let fixture = Fixture(
         Command::new("node")
             .arg("scripts/ftp-test.cjs")
-            .arg(dir.path())
+            .arg(folder)
             .arg(p.port.to_string())
             .env("TEST_USER", &p.user)
             .env("TEST_PASS", &p.password)
             .spawn()?,
     );
     thread::sleep(Duration::from_secs(1));
+    Ok((p, fixture))
+}
+fn smb_fixture(folder: &Path) -> Result<(Profile, Fixture)> {
+    let mut p = local(Kind::Smb);
+    p.path = "public".into();
+    p.domain = "WORKGROUP".into();
+    p.user = "demo".into();
+    p.password = "rlink-test-only".into();
+    let fixture = Fixture(
+        Command::new("target/go-smb2.exe")
+            .arg(folder)
+            .arg(p.port.to_string())
+            .env("TEST_USER", &p.user)
+            .env("TEST_PASS", &p.password)
+            .spawn()?,
+    );
+    thread::sleep(Duration::from_secs(1));
+    Ok((p, fixture))
+}
+
+#[test]
+#[ignore = "Requires Node.js and the loopback FTP fixture. Run serially."]
+fn ftp() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (p, _ftp) = ftp_fixture(dir.path())?;
     roundtrip(&p, dir.path())
 }
 
 #[test]
 #[ignore = "Requires target/go-smb2.exe. Run serially."]
 fn smb() -> Result<()> {
+    use std::io::Read;
     let dir = tempfile::tempdir()?;
-    let mut p = local(Kind::Smb);
-    p.path = "public".into();
-    p.domain = "WORKGROUP".into();
-    p.user = "demo".into();
-    p.password = "rlink-test-only".into();
-    let _smb = Fixture(
-        Command::new("target/go-smb2.exe")
-            .arg(dir.path())
-            .arg(p.port.to_string())
-            .env("TEST_USER", &p.user)
-            .env("TEST_PASS", &p.password)
-            .spawn()?,
-    );
-    thread::sleep(Duration::from_secs(1));
+    let (p, _smb) = smb_fixture(dir.path())?;
     // A plain round trip only exercises offset zero. Use nonrepeating data
     // and read across multiple SMB requests from an unaligned position.
     let mut bytes = vec![0u8; 256 * 1024];
     getrandom::fill(&mut bytes).unwrap();
     fs::write(dir.path().join("offset.bin"), &bytes)?;
     let remote = crate::remote::connect(&p)?;
-    let mut reader = remote.reader("offset.bin", 73127)?;
+    let mut reader = remote.reader("offset.bin", 73127, bytes.len() as u64)?;
     let mut got = vec![0; 131073];
     reader.read_exact(&mut got)?;
     assert!(got == bytes[73127..73127 + got.len()]);
+    let mut other = reader
+        .fork_at(17)
+        .expect("SMB handle supports independent offsets");
+    other.read_exact(&mut got)?;
+    assert!(got == bytes[17..17 + got.len()]);
+    let mut tail = [0; 8192];
+    reader.read_exact(&mut tail)?;
+    let next = 73127 + got.len();
+    assert_eq!(&tail, &bytes[next..next + tail.len()]);
+    drop(other);
     drop(reader);
     roundtrip(&p, dir.path())
 }
 
 #[test]
-#[ignore = "Set RLINK_FFMPEG to ffmpeg.exe; requires a free drive letter and NTFS"]
+#[ignore = "Set RLINK_FFMPEG and use scripts/test-mounts.ps1 for the FTP and SMB fixtures"]
 fn video_playback() -> Result<()> {
     use std::io::{Read, Seek, SeekFrom};
     let ffmpeg = std::env::var_os("RLINK_FFMPEG").expect("RLINK_FFMPEG");
@@ -335,45 +392,58 @@ fn video_playback() -> Result<()> {
     let mut p = local(Kind::Dav);
     p.host = s.address();
     p.port = 0;
-    let cache = tempfile::tempdir()?;
-    let mut mount = Session::start_in(&p, cache.path().into())?;
-    let mounted = Path::new(&format!(r"{}\", p.drive)).join(filename);
-    let mut original = fs::File::open(&source)?;
-    let mut remote = fs::File::open(&mounted)?;
-    for at in [0, size - 65536, 1048576, size / 2, 0, size - 65536] {
-        let mut expected = vec![0; 65536];
-        let mut actual = vec![0; 65536];
-        original.seek(SeekFrom::Start(at))?;
-        original.read_exact(&mut expected)?;
-        remote.seek(SeekFrom::Start(at))?;
-        remote.read_exact(&mut actual)?;
-        assert!(actual == expected, "seek {at}");
-    }
-    for offset in [72908801, 32000000, 0] {
-        remote.seek(SeekFrom::Start(offset))?;
-        for _ in 0..100 {
-            remote.read_exact(&mut [0; 32768])?;
+    let (ftp, _ftp) = ftp_fixture(dir.path())?;
+    let (smb, _smb) = smb_fixture(dir.path())?;
+    for p in [p, ftp, smb] {
+        println!("Testing {} video", p.kind.label());
+        let begin = std::time::Instant::now();
+        let cache = tempfile::tempdir()?;
+        let mut mount = Session::start_in(&p, cache.path().into())?;
+        let mounted = Path::new(&format!(r"{}\", p.drive)).join(filename);
+        println!("mounted in {:?}", begin.elapsed());
+        let mut original = fs::File::open(&source)?;
+        let mut remote = fs::File::open(&mounted)?;
+        for at in [0, size - 65536, 1048576, size / 2, 0, size - 65536] {
+            let mut expected = vec![0; 65536];
+            let mut actual = vec![0; 65536];
+            original.seek(SeekFrom::Start(at))?;
+            original.read_exact(&mut expected)?;
+            remote.seek(SeekFrom::Start(at))?;
+            remote.read_exact(&mut actual)?;
+            println!("read {at} at {:?}", begin.elapsed());
+            assert!(actual == expected, "seek {at}");
         }
+        for offset in [72908801, 32000000, 0] {
+            remote.seek(SeekFrom::Start(offset))?;
+            for _ in 0..100 {
+                remote.read_exact(&mut [0; 32768])?;
+            }
+        }
+        println!("streamed at {:?}", begin.elapsed());
+        drop(remote);
+        let decode = |file: &Path, start: &str| -> Result<Vec<u8>> {
+            let out = Command::new(&ffmpeg)
+                .args(["-v", "error", "-xerror", "-ss", start, "-i"])
+                .arg(file)
+                .args(["-frames:v", "30", "-f", "framemd5", "-"])
+                .output()?;
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(out.stdout.len() > 1500);
+            Ok(out.stdout)
+        };
+        for start in ["0", "51", "12"] {
+            assert!(decode(&source, start)? == decode(&mounted, start)?);
+            println!("decoded {start} at {:?}", begin.elapsed());
+        }
+        let allocated = allocated_bytes(&mounted)?;
+        println!("{} after decode: {allocated} of {size}", p.kind.label());
+        assert!(allocated < size / 2);
+        mount.stop()?;
     }
-    drop(remote);
-    let decode = |file: &Path, start: &str| -> Result<Vec<u8>> {
-        let out = Command::new(&ffmpeg)
-            .args(["-v", "error", "-xerror", "-ss", start, "-i"])
-            .arg(file)
-            .args(["-frames:v", "30", "-f", "framemd5", "-"])
-            .output()?;
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert!(out.stdout.len() > 1500);
-        Ok(out.stdout)
-    };
-    for start in ["0", "51", "12"] {
-        assert!(decode(&source, start)? == decode(&mounted, start)?);
-    }
-    mount.stop()?;
     server.stop()?;
     Ok(())
 }
@@ -390,14 +460,19 @@ fn live_video_playback() -> Result<()> {
     check_live_media(&p)
 }
 
-fn live_smb(compatibility: bool) -> Result<()> {
+fn smb_test_profile() -> Result<Profile> {
     let mut p = local(Kind::Smb);
     p.host = std::env::var("RLINK_SMB_HOST")?;
     p.port = 445;
-    p.path = std::env::var("RLINK_SMB_SHARE")?;
     p.user = std::env::var("RLINK_SMB_USER")?;
     p.password = std::env::var("RLINK_SMB_PASSWORD")?;
     p.domain = std::env::var("RLINK_SMB_DOMAIN").unwrap_or_default();
+    Ok(p)
+}
+
+fn live_smb(compatibility: bool) -> Result<()> {
+    let mut p = smb_test_profile()?;
+    p.path = std::env::var("RLINK_SMB_SHARE")?;
     p.readonly = compatibility;
     check_live_media(&p)
 }
@@ -468,6 +543,9 @@ fn check_live_media(p: &Profile) -> Result<()> {
                     output.status
                 );
                 assert!(output.status.success() && output.stdout.len() > 400);
+                if p.uses_projection() {
+                    println!("cached {} bytes", allocated_bytes(&entry.path())?);
+                }
             }
         }
     }
@@ -542,4 +620,142 @@ fn smb_engine_selection() {
     p.inplace = false;
     p.port = 1445;
     assert!(p.uses_projection());
+}
+
+#[test]
+#[ignore = "Optional read-only SMB server-root check"]
+fn live_video_playback_smb_root() -> Result<()> {
+    let mut p = smb_test_profile()?;
+    p.readonly = true;
+    let cache = tempfile::tempdir()?;
+    let mut mount = Session::start_in(&p, cache.path().into())?;
+    let root = format!(r"{}\", p.drive);
+    let shares = fs::read_dir(root)?.collect::<std::io::Result<Vec<_>>>()?;
+    println!("SMB disk shares: {}", shares.len());
+    assert!(
+        shares
+            .iter()
+            .all(|s| s.path().is_dir() && !s.file_name().to_string_lossy().ends_with('$'))
+    );
+    assert!(shares.iter().any(|s| fs::read_dir(s.path()).is_ok()));
+    mount.stop()
+}
+
+#[test]
+fn dav_limits_http_reads_and_refuses_full_body_on_seek() -> Result<()> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let mut profile = local(Kind::Dav);
+    profile.host = format!("http://{}/", listener.local_addr()?);
+    profile.port = 0;
+    let client = crate::remote::connect(&profile)?;
+    let server = thread::spawn(move || -> Result<()> {
+        for (span, response) in [
+            (
+                "0-3",
+                "206 Partial Content\r\nContent-Range: bytes 0-3/4000000\r\nContent-Length: 4\r\nConnection: close\r\n\r\nabcd",
+            ),
+            (
+                "3000000-3000003",
+                "200 OK\r\nContent-Length: 4000000\r\nConnection: close\r\n\r\n",
+            ),
+        ] {
+            let (mut socket, _) = listener.accept()?;
+            socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+            let headers = BufReader::new(&socket)
+                .lines()
+                .map_while(|l| l.ok())
+                .take_while(|l| !l.is_empty())
+                .collect::<Vec<_>>();
+            assert!(
+                headers
+                    .iter()
+                    .any(|h| h.eq_ignore_ascii_case(&format!("Range: bytes={span}")))
+            );
+            write!(socket, "HTTP/1.1 {response}")?;
+        }
+        Ok(())
+    });
+    let mut head = client.reader("probe.mp4", 0, 4)?;
+    assert_eq!(head.end(), 4);
+    let mut bytes = [0; 4];
+    head.read_exact(&mut bytes)?;
+    assert_eq!(&bytes, b"abcd");
+    let error = client
+        .reader("probe.mp4", 3_000_000, 3_000_004)
+        .err()
+        .expect("a seek must never skip a full response body");
+    assert_eq!(error.to_string(), crate::i18n::range_unsupported());
+    server.join().unwrap()?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Read-only SMB seek benchmark. Set RLINK_SMB_VIDEO relative to the mount root."]
+fn live_video_playback_seek_smb() -> Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    use std::time::Instant;
+    let mut p = smb_test_profile()?;
+    p.path = std::env::var("RLINK_SMB_SHARE").unwrap_or_default();
+    p.readonly = true;
+    let relative = std::env::var("RLINK_SMB_VIDEO")?;
+    anyhow::ensure!(
+        Path::new(&relative)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+    );
+    let cache = tempfile::tempdir()?;
+    let mut mount = Session::start_in(&p, cache.path().into())?;
+    let file = Path::new(&format!(r"{}\", p.drive)).join(relative);
+    let mut video = fs::File::open(&file)?;
+    let size = video.metadata()?.len();
+    anyhow::ensure!(
+        size >= 128 * 1024 * 1024,
+        "choose a video of at least 128 MiB"
+    );
+    let mut buf = vec![0; 4 * 1024 * 1024];
+    for percent in [65, 15, 80, 40, 95, 30] {
+        let pos = size / 100 * percent;
+        let start = Instant::now();
+        video.seek(SeekFrom::Start(pos))?;
+        video.read_exact(&mut buf[..65536])?;
+        let first = start.elapsed();
+        for block in buf[65536..].chunks_mut(65536) {
+            video.read_exact(block)?;
+        }
+        println!(
+            "seek {percent}%: first 64 KiB {first:?}, 4 MiB {:?}",
+            start.elapsed()
+        );
+    }
+    drop(video);
+    println!("allocated {} bytes of {size}", allocated_bytes(&file)?);
+    if let Some(ffmpeg) = std::env::var_os("RLINK_FFMPEG") {
+        let times = std::env::var("RLINK_SMB_SEEKS").unwrap_or_else(|_| "900,3600,1500".into());
+        let mut frames = std::collections::HashMap::new();
+        let positions = times.split(',').map(str::trim).collect::<Vec<_>>();
+        for &at in positions.iter().chain(&positions) {
+            at.parse::<u64>()?;
+            let start = Instant::now();
+            let output = Command::new(&ffmpeg)
+                .args(["-nostdin", "-v", "error", "-ss", at, "-i"])
+                .arg(&file)
+                .args(["-frames:v", "1", "-an", "-f", "framemd5", "-"])
+                .output()?;
+            let text = String::from_utf8_lossy(&output.stdout);
+            let frame = text.lines().find(|l| l.starts_with("0,"));
+            anyhow::ensure!(
+                output.status.success() && frame.is_some(),
+                "no video frame at {at}s: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let frame = frame.unwrap();
+            println!("decode {at}s: {:?} {frame}", start.elapsed());
+            if let Some(first) = frames.insert(at, frame.to_owned()) {
+                assert_eq!(first, frame);
+            }
+        }
+        println!("allocated {} bytes of {size}", allocated_bytes(&file)?);
+    }
+    mount.stop()
 }
