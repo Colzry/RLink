@@ -12,10 +12,20 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "Colzry\0"
-      VALUE "FileDescription", "RLink\0"
       VALUE "FileVersion", "0.1.0\0"
+#ifdef RLINK_SETUP
+      VALUE "FileDescription", "RLink Setup\0"
+      VALUE "InternalName", "Setup\0"
+      VALUE "OriginalFilename", "RLink-setup.exe\0"
+#elif defined(RLINK_UNINSTALL)
+      VALUE "FileDescription", "Uninstall RLink\0"
+      VALUE "InternalName", "Uninstall\0"
+      VALUE "OriginalFilename", "Uninstall.exe\0"
+#else
+      VALUE "FileDescription", "RLink\0"
       VALUE "InternalName", "RLink\0"
       VALUE "OriginalFilename", "RLink.exe\0"
+#endif
       VALUE "ProductName", "RLink\0"
       VALUE "ProductVersion", "0.1.0\0"
     END

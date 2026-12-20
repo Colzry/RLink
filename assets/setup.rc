@@ -1,0 +1,2 @@
+#define RLINK_SETUP
+#include "rlink.rc"

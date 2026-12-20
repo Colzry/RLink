@@ -17,4 +17,13 @@ fn main() {
     embed_resource::compile_for("assets/rlink.rc", ["rlink"], embed_resource::NONE)
         .manifest_required()
         .unwrap();
+    println!("cargo:rustc-check-cfg=cfg(embedded_msi)");
+    println!("cargo:rerun-if-changed=assets/setup.rc");
+    embed_resource::compile_for("assets/setup.rc", ["setup"], embed_resource::NONE)
+        .manifest_required()
+        .unwrap();
+    println!("cargo:rerun-if-changed=assets/uninstall.rc");
+    embed_resource::compile_for("assets/uninstall.rc", ["uninstall"], embed_resource::NONE)
+        .manifest_required()
+        .unwrap();
 }

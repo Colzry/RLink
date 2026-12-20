@@ -1,0 +1,2 @@
+#define RLINK_UNINSTALL
+#include "rlink.rc"
