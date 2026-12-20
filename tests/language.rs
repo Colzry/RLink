@@ -15,7 +15,7 @@ fn change_language_and_reload_without_rewriting_connections() -> anyhow::Result<
     let settings = dir.path().join("profiles.dat");
     let before = std::fs::read(&settings)?;
     Language::init(dir.path());
-    assert_eq!(i18n::settings(), "Settings");
+    assert_eq!(Language::current(), Language::system());
     let url = p.address();
     Language::Chinese.select(dir.path())?;
     assert_eq!(i18n::mount(), "挂载");
@@ -24,12 +24,14 @@ fn change_language_and_reload_without_rewriting_connections() -> anyhow::Result<
     assert_eq!(Kind::Share.label(), "本地分享");
     assert_eq!(p.clone().dav_fields()?.0, url);
     Language::init(&dir.path().join("empty"));
-    assert_eq!(i18n::settings(), "Settings");
+    assert_eq!(Language::current(), Language::system());
     Language::init(dir.path());
     assert_eq!(i18n::settings(), "设置");
     assert!(Language::English.select(&settings).is_err());
     assert_eq!(i18n::settings(), "设置");
     Language::English.select(dir.path())?;
+    Language::init(dir.path());
+    assert_eq!(i18n::settings(), "Settings");
     assert_eq!(i18n::saved_name(&p.name), "Saved “相册 & Photos”");
     assert_eq!(std::fs::read(&settings)?, before);
     p.name.clear();

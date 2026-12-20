@@ -32,13 +32,25 @@ impl Language {
             Self::Chinese => "zh-CN",
         }
     }
+    fn from_lang_id(id: u16) -> Self {
+        // The low ten bits are the primary language, independent of region/script.
+        if id & 0x03ff == 0x04 {
+            Self::Chinese
+        } else {
+            Self::English
+        }
+    }
+    pub fn system() -> Self {
+        Self::from_lang_id(unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() })
+    }
     fn load(dir: &Path) -> Self {
         match fs::read_to_string(dir.join(FILE))
             .unwrap_or_default()
             .trim()
         {
             "zh-CN" => Self::Chinese,
-            _ => Self::English,
+            "en" => Self::English,
+            _ => Self::system(),
         }
     }
     pub fn init(dir: &Path) {
@@ -307,16 +319,25 @@ formatted! {
 mod tests {
     use super::*;
     #[test]
+    fn windows_ui_languages() {
+        for id in [0x0804, 0x0404, 0x0c04, 0x1004, 0x1404] {
+            assert_eq!(Language::from_lang_id(id), Language::Chinese);
+        }
+        for id in [0, 0x0409, 0x0411, 0x040c] {
+            assert_eq!(Language::from_lang_id(id), Language::English);
+        }
+    }
+    #[test]
     fn language_preference_round_trip() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
         let dir = temp.path();
-        assert_eq!(Language::load(dir), Language::English);
+        assert_eq!(Language::load(dir), Language::system());
         for selection in [Language::Chinese, Language::English] {
             selection.save(dir)?;
             assert_eq!(Language::load(dir), selection);
         }
         fs::write(dir.join(FILE), "unknown")?;
-        assert_eq!(Language::load(dir), Language::English);
+        assert_eq!(Language::load(dir), Language::system());
         Ok(())
     }
 }
