@@ -249,7 +249,7 @@ impl Profile {
                     !self.user.is_empty() && !self.user.contains(':'),
                     lang::share_user()
                 );
-                ensure!(self.password.chars().count() >= 8, lang::share_password());
+                ensure!(!self.password.is_empty(), lang::share_password());
             }
         }
         Ok(())

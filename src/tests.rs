@@ -71,6 +71,7 @@ fn validation() {
         assert!(p.validate().is_err());
     }
     p.host = "https://example.org/我的目录".into();
+    p.password = "x".into();
     assert!(p.validate().is_ok());
     let mut p = local(Kind::Smb);
     assert!(p.validate().is_err());
@@ -80,6 +81,7 @@ fn validation() {
     assert!(p.validate().is_err());
     let mut p = local(Kind::Share);
     p.path = r"C:\Users".into();
+    p.password = "短".into();
     assert!(p.validate().is_ok());
     p.password.clear();
     assert!(p.validate().is_err());
@@ -478,6 +480,7 @@ fn native_share_auth_and_ranges() -> Result<()> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     let dir = tempfile::tempdir()?;
     let mut p = local(Kind::Share);
+    p.password = "short".into();
     p.path = dir.path().display().to_string();
     assert!(!p.uses_projection());
     fs::write(dir.path().join("media.bin"), b"0123456789")?;

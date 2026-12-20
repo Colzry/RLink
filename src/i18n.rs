@@ -191,7 +191,7 @@ messages! {
     dav_anonymous => "Leave blank for anonymous access", "匿名访问可留空";
     ftp_anonymous => "Use anonymous for guest access", "匿名登录填 anonymous";
     password => "Password", "密码";
-    password_hint => "At least 8 characters", "至少 8 位";
+    password_hint => "Enter a share password", "请输入分享密码";
     reveal => "Show or hide password", "显示或隐藏密码";
     auto_connect => "Start with RLink", "随 RLink 启动";
     compatibility => "Compatibility mode", "兼容模式";
@@ -248,7 +248,7 @@ messages! {
     local_ip => "Choose a local or private IPv4 address.", "请选择本机或局域网 IPv4 地址";
     folder_required => "Choose a local folder.", "请选择本地文件夹";
     share_user => "Enter a username without a colon.", "分享需要用户名，且不能包含冒号";
-    share_password => "Use at least 8 characters for the share password.", "请设置至少 8 位分享密码";
+    share_password => "Enter a password for the share.", "请设置分享密码";
     data_missing => "Could not locate the local data folder.", "无法定位本地数据目录";
     folder_missing => "The local folder is missing or inaccessible.", "本地文件夹不存在或无法访问";
     port_busy => "Address unavailable or port in use.", "地址不可用或端口已占用";
