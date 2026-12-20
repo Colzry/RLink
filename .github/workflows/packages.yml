@@ -47,6 +47,14 @@ jobs:
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
           rustc -Vv
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target/release
+            target/*-apple-darwin/release
+          key: packages-${{ matrix.platform }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
       - name: Build and test Windows installers
         if: runner.os == 'Windows'
         shell: pwsh
@@ -88,11 +96,10 @@ jobs:
           cd "$RUNNER_TEMP"
           curl -fL --retry 3 -o fuse.dmg https://github.com/macfuse/macfuse/releases/download/macfuse-5.5.0/macfuse-5.5.0.dmg
           echo "92c21ef2db4199bcf5bddc8e6efb57b23ecb9715f74ab38cba2c77ab226d3830  fuse.dmg" | shasum -a 256 -c -
-          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/fuse" fuse.dmg
-          mkdir sdk
-          tar -xf "$RUNNER_TEMP/fuse/Extras/macFUSE 5.5.0.pkg" -C sdk Core.pkg/Payload
-          tar -xf sdk/Core.pkg/Payload -C sdk ./usr/local/lib/libfuse.2.dylib ./usr/local/lib/pkgconfig/fuse.pc
-          hdiutil detach "$RUNNER_TEMP/fuse"
+          command -v 7zz || brew install sevenzip
+          7zz x -y -osdk fuse.dmg 'Install macFUSE.pkg'
+          7zz x -y -osdk 'sdk/Install macFUSE.pkg' Core.pkg/Payload
+          /usr/bin/tar -xf sdk/Core.pkg/Payload -C sdk ./usr/local/lib/libfuse.2.dylib ./usr/local/lib/pkgconfig/fuse.pc
           lib="$RUNNER_TEMP/sdk/usr/local/lib"
           lipo "$lib/libfuse.2.dylib" -verify_arch "$ARCH"
           sudo mkdir -p /usr/local/lib/pkgconfig
