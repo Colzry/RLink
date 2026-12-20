@@ -72,7 +72,7 @@ pub struct Workspace {
     pending: HashSet<u64>,
     failed: HashSet<u64>,
     logs: VecDeque<(String, bool, String)>,
-    notice: Option<(bool, String)>,
+    toasts: VecDeque<(Instant, bool, String)>,
     page: Page,
     search: String,
     form: Option<Form>,
@@ -109,7 +109,7 @@ impl Workspace {
             pending: HashSet::new(),
             failed: HashSet::new(),
             logs: VecDeque::new(),
-            notice: None,
+            toasts: VecDeque::new(),
             page: Page::All,
             search: String::new(),
             form: None,
@@ -221,19 +221,22 @@ impl Workspace {
     }
     fn notify(&mut self, bad: bool, msg: String) {
         self.log(bad, msg.clone());
-        self.notice = Some((bad, msg))
+        // Hidden tray windows do not render. Keep only the latest visible stack.
+        if self.toasts.len() == 3 {
+            self.toasts.pop_front();
+        }
+        let duration = Duration::from_secs(if bad { 5 } else { 3 });
+        self.toasts.push_back((Instant::now() + duration, bad, msg));
     }
     fn navigate(&mut self, page: Page) {
         self.page = page;
         self.form = None;
-        self.notice = None;
         self.search.clear();
         if page == Page::Environment {
             self.autostart = desktop::autostart().unwrap_or(false)
         }
     }
     fn edit(&mut self, p: Profile) {
-        self.notice = None;
         self.form = Some(Form::new(p, &self.profiles))
     }
     fn remove(&mut self, id: u64) {
@@ -308,7 +311,6 @@ impl Workspace {
         };
         self.pending.insert(id);
         self.failed.remove(&id);
-        self.notice = None;
         self.log(false, lang::pending(verb(), &p.name));
         self.spawn(
             move || match existing {
@@ -424,6 +426,17 @@ impl App for Workspace {
     }
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.render(ui);
+        ui.set_toast_position(cpui::ToastPosition::TopRight);
+        for (deadline, bad, text) in self.toasts.drain(..) {
+            if let Some(left) = deadline.checked_duration_since(Instant::now()) {
+                let toast = ui.toast(text).duration(left);
+                if bad {
+                    toast.danger();
+                } else {
+                    toast.success();
+                }
+            }
+        }
         if self.quit {
             ui.quit()
         }

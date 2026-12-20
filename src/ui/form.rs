@@ -299,7 +299,6 @@ impl Workspace {
             });
         if cancel {
             self.form = None;
-            self.notice = None;
             return;
         }
         if test {
@@ -308,7 +307,6 @@ impl Workspace {
                 Err(e) => self.notify(true, e.to_string()),
                 Ok(profile) => {
                     f.testing = true;
-                    self.notice = None;
                     self.spawn(
                         move || engine::test(&profile),
                         move |this, result| {

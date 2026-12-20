@@ -76,3 +76,48 @@ fn render_readme() -> Result<()> {
     original.select(dir.path())?;
     Ok(())
 }
+
+#[test]
+fn toast_expires_without_moving_the_page() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut app = Workspace::new(
+        vec![],
+        dir.path().to_owned(),
+        desktop::RestoreEvent::new(dir.path())?,
+    )?;
+    let mut target = cpui::Offscreen::new(900., 600., 1.)?;
+    let mut ctx = cpui::Context::new(crate::theme());
+    let mut time = Instant::now();
+    let mut advance = |app: &mut Workspace, target: &mut cpui::Offscreen, frames: usize| {
+        for _ in 0..frames {
+            time += Duration::from_millis(16);
+            ctx.input.time = Some(time);
+            ctx.frame(target, app);
+        }
+    };
+    advance(&mut app, &mut target, 5);
+    let before = target.snapshot().pixels.clone();
+    for bad in [false, true] {
+        app.notify(
+            bad,
+            if bad {
+                lang::share_password()
+            } else {
+                lang::copied()
+            }
+            .into(),
+        );
+        advance(&mut app, &mut target, 30);
+        let during = &target.snapshot().pixels;
+        assert!(during[..900 * 120] != before[..900 * 120]);
+        assert!(during[900 * 120..] == before[900 * 120..]);
+        advance(&mut app, &mut target, 190);
+        if bad {
+            assert!(target.snapshot().pixels != before);
+            advance(&mut app, &mut target, 130);
+        }
+        assert!(target.snapshot().pixels == before);
+    }
+    assert_eq!(app.logs.len(), 2);
+    Ok(())
+}

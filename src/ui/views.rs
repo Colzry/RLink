@@ -41,6 +41,12 @@ fn heading(ui: &mut Ui, title: &str) {
 fn label(ui: &mut Ui, text: &str) {
     ui.text(text).font_semibold().text_size(16);
 }
+fn card_text(ui: &mut Ui, title: &str, detail: &str) {
+    ui.column().w_fill().gap(4).children(|ui| {
+        label(ui, title);
+        hint(ui, detail);
+    });
+}
 fn hint(ui: &mut Ui, text: impl std::fmt::Display) {
     ui.text(text).text_size(13).text_color(MUTED);
 }
@@ -187,39 +193,41 @@ impl Workspace {
                     lang::quick_add()
                 },
             );
-            ui.row().w_fill().gap(12).children(|ui| {
-                for (k, detail) in [
-                    (Kind::Dav, lang::dav_description()),
-                    (Kind::Smb, lang::smb_description()),
-                    (Kind::Ftp, lang::ftp_description()),
-                    (Kind::Share, lang::share_description()),
-                ] {
-                    if (k == Kind::Share && self.page == Page::Mounts)
-                        || (k != Kind::Share && self.page == Page::Shares)
-                    {
-                        continue;
-                    }
-                    let (_, r) = card(ui)
-                        .gap(7)
-                        .p(16)
-                        .hover(|s| s.border(1, BLUE))
-                        .children_with_response(|ui| {
-                            ui.row()
-                                .w_fill()
-                                .items_center()
-                                .justify_between()
-                                .children(|ui| {
-                                    protocol(ui, k);
-                                    ui.icon(I::ArrowUpRight).text_color(MUTED).size(16);
+            let protocols = [
+                (Kind::Dav, lang::dav_description()),
+                (Kind::Smb, lang::smb_description()),
+                (Kind::Ftp, lang::ftp_description()),
+                (Kind::Share, lang::share_description()),
+            ];
+            let visible = match self.page {
+                Page::Mounts => &protocols[..3],
+                Page::Shares => &protocols[3..],
+                _ => &protocols[..],
+            };
+            let columns = if visible.len() == 4 && ui.window_size().0 < 1060. {
+                2
+            } else {
+                visible.len()
+            };
+            for row in visible.chunks(columns) {
+                ui.row().w_fill().gap(12).children(|ui| {
+                    for &(kind, detail) in row {
+                        let (_, response) = card(ui)
+                            .px(13)
+                            .py(16)
+                            .hover(|s| s.border(1, BLUE))
+                            .children_with_response(|ui| {
+                                ui.row().w_fill().items_center().gap(10).children(|ui| {
+                                    protocol(ui, kind);
+                                    card_text(ui, kind.label(), detail);
                                 });
-                            label(ui, k.label());
-                            hint(ui, detail)
-                        });
-                    if r.clicked() {
-                        self.edit(Profile::new(k, &self.profiles))
+                            });
+                        if response.clicked() {
+                            self.edit(Profile::new(kind, &self.profiles))
+                        }
                     }
-                }
-            });
+                });
+            }
         });
         ui.column().w_fill().gap(11).children(|ui| {
             ui.row().items_center().w_fill().gap(10).children(|ui| {
@@ -242,24 +250,19 @@ impl Workspace {
                 .map(|p| p.id)
                 .collect::<Vec<_>>();
             if ids.is_empty() {
-                card(ui).h(252).gap(8).center().children(|ui| {
-                    ui.image(&self.art).size(220, 105);
-                    label(
-                        ui,
-                        if query.is_empty() {
-                            lang::empty()
-                        } else {
-                            lang::no_match()
-                        },
-                    );
-                    hint(
-                        ui,
-                        if query.is_empty() {
-                            lang::empty_hint()
-                        } else {
-                            lang::search_hint()
-                        },
-                    );
+                let (title, detail) = if query.is_empty() {
+                    (lang::empty(), lang::empty_hint())
+                } else {
+                    (lang::no_match(), lang::search_hint())
+                };
+                card(ui).h(190).center().children(|ui| {
+                    ui.row().items_center().gap(12).children(|ui| {
+                        ui.image(&self.art).size(168, 80);
+                        ui.column().gap(6).children(|ui| {
+                            label(ui, title);
+                            hint(ui, detail);
+                        });
+                    });
                 });
             }
             for id in ids {
@@ -370,10 +373,8 @@ impl Workspace {
     fn update_settings(&mut self, ui: &mut Ui) {
         card(ui).children(|ui| {
             ui.row().w_fill().items_center().gap(12).children(|ui| {
-                ui.column().w_fill().gap(4).children(|ui| {
-                    label(ui, lang::auto_check());
-                    hint(ui, lang::update_help());
-                });
+                badge(ui, I::Refresh, BLUE, Color::hex(0xeaf0ff));
+                card_text(ui, lang::auto_check(), lang::update_help());
                 let mut enabled = self.updates.automatic;
                 if ui.switch(&mut enabled, "").changed()
                     && let Err(e) = self.updates.set_automatic(&self.dir, enabled)
@@ -471,10 +472,7 @@ impl Workspace {
         card(ui).children(|ui| {
             ui.row().items_center().w_fill().gap(12).children(|ui| {
                 badge(ui, I::Power, BLUE, Color::hex(0xeaf0ff));
-                ui.column().w_fill().gap(4).children(|ui| {
-                    label(ui, lang::startup());
-                    hint(ui, lang::startup_help())
-                });
+                card_text(ui, lang::startup(), lang::startup_help());
                 let mut startup = self.autostart;
                 if ui.switch(&mut startup, "").changed() {
                     self.action(Action::Startup)
@@ -492,16 +490,18 @@ impl Workspace {
         });
         self.update_settings(ui);
         card(ui).children(|ui| {
-            label(ui, lang::local_data());
-            hint(ui, lang::data_help());
-            if ui
-                .button(lang::open_data())
-                .icon(I::FolderOpen)
-                .outline()
-                .clicked()
-            {
-                self.open(&self.dir.display().to_string())
-            }
+            ui.row().w_fill().items_center().gap(12).children(|ui| {
+                badge(ui, I::HardDrive, BLUE, Color::hex(0xeaf0ff));
+                card_text(ui, lang::local_data(), lang::data_help());
+                if ui
+                    .button(lang::open_data())
+                    .icon(I::FolderOpen)
+                    .outline()
+                    .clicked()
+                {
+                    self.open(&self.dir.display().to_string())
+                }
+            });
         });
     }
     fn logs(&mut self, ui: &mut Ui) {
@@ -569,27 +569,6 @@ impl Workspace {
                                 self.open_github(&url);
                             }
                         });
-                }
-                if let Some((bad, msg)) = &self.notice {
-                    let (_, r) = ui
-                        .row()
-                        .w_fill()
-                        .items_center()
-                        .gap(12)
-                        .px(20)
-                        .py(10)
-                        .bg(Color::hex(if *bad { 0xffefef } else { 0xe1f7ef }))
-                        .children_with_response(|ui| {
-                            ui.text(msg).w_fill().text_size(13).text_color(if *bad {
-                                RED
-                            } else {
-                                GREEN
-                            });
-                            ui.icon(I::Close).size(16);
-                        });
-                    if r.clicked() {
-                        self.notice = None
-                    }
                 }
                 let key = (self.page as u8, self.form.as_ref().map(|f| f.p.id));
                 ui.key(key, |ui| {
