@@ -123,6 +123,7 @@ impl Profile {
     }
     pub fn native_smb(&self) -> bool {
         self.kind == Kind::Smb
+            && !self.path.trim_matches('/').is_empty()
             && self.port == 445
             && !self.readonly
             && !self.inplace
@@ -225,12 +226,6 @@ impl Profile {
                         && !self.path.split('/').any(|s| matches!(s, "." | "..")),
                     lang::invalid_path()
                 );
-                if self.kind == Kind::Smb {
-                    ensure!(
-                        !self.path.trim_matches('/').is_empty(),
-                        lang::share_required()
-                    );
-                }
                 ensure!(!self.user.is_empty(), lang::ftp_user_required());
             }
             Kind::Share => {

@@ -74,7 +74,7 @@ fn validation() {
     p.password = "x".into();
     assert!(p.validate().is_ok());
     let mut p = local(Kind::Smb);
-    assert!(p.validate().is_err());
+    assert!(p.validate().is_ok());
     p.path = "Public/demo".into();
     assert!(p.validate().is_ok());
     p.path = "Public/../private".into();
@@ -528,6 +528,8 @@ fn native_share_auth_and_ranges() -> Result<()> {
 fn smb_engine_selection() {
     let mut p = local(Kind::Smb);
     p.port = 445;
+    assert!(p.uses_projection());
+    p.path = "Public".into();
     assert!(p.native_smb() && !p.uses_projection());
     p.readonly = true;
     assert!(p.uses_projection());

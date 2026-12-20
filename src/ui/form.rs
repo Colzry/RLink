@@ -125,6 +125,7 @@ impl Workspace {
             Kind::Dav => lang::dav_help(),
             Kind::Share => lang::share_help(),
             Kind::Ftp => lang::ftp_help(),
+            Kind::Smb if p.path.trim().trim_matches('/').is_empty() => lang::smb_root_help(),
             Kind::Smb
                 if !p.readonly && !p.inplace && !p.compatibility && f.port.trim() == "445" =>
             {
@@ -205,7 +206,7 @@ impl Workspace {
                             if share {
                                 lang::choose_folder()
                             } else if smb {
-                                "Public/Photos"
+                                lang::smb_browse()
                             } else {
                                 lang::default_path()
                             },

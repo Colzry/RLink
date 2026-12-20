@@ -180,7 +180,7 @@ messages! {
     port => "Port", "端口";
     auto_port => "Auto · 80 / 443", "自动 · 80 / 443";
     folder => "Local folder", "本地文件夹";
-    smb_path => "Share / subfolder", "共享名 / 子目录";
+    smb_path => "Share / subfolder (optional)", "共享名 / 子目录（可选）";
     remote_path => "Remote folder", "远程目录";
     choose_folder => "Choose a folder", "选择本地文件夹";
     default_path => "Leave blank for the login folder", "留空使用登录目录";
@@ -243,7 +243,8 @@ messages! {
     user_required => "Enter a username.", "请填写用户名";
     host_required => "Enter a hostname or IPv4 address. Enter the port and folder separately.", "请输入主机名或 IPv4 地址，端口和目录请单独填写";
     invalid_path => "Enter a remote folder without . or .. segments.", "请填写不含 . 或 .. 的远程目录";
-    share_required => "Enter the SMB share name and an optional subfolder.", "请填写 SMB 共享名，可附带子目录";
+    smb_browse => "Leave blank to browse shared folders", "留空列出服务器共享目录";
+    smb_root_help => "Lists disk shares as folders. If browsing is disabled, enter a share name.", "留空时将各共享显示为文件夹。若服务器禁止枚举，请填写共享名。";
     smb_list_failed => "Cannot list SMB shares. Enter a share name or check permissions.", "无法列出 SMB 共享，请填写共享名或检查权限。";
     smb_root_locked => "Choose a folder inside a share. Share roots cannot be modified or moved across shares.", "请在共享内操作，不能修改共享根目录或跨共享重命名。";
     range_unsupported => "This server ignored the seek request. Enable HTTP Range on the WebDAV server.", "服务器忽略了跳转请求，请在 WebDAV 服务器上启用 HTTP Range。";
