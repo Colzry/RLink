@@ -46,7 +46,7 @@ RLink 使用 Windows 自带的盘符映射和云文件功能，无需安装额�
 
 ### Linux 与 macOS
 
-Linux 和 macOS 使用内置协议客户端，通过 FUSE 挂载远程目录。三个平台都不依赖 rclone。
+Linux 和 macOS 使用内置协议客户端，通过 FUSE 挂载远程目录。
 
 | 平台 | 运行条件 | 测试情况 |
 | --- | --- | --- |

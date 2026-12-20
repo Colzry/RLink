@@ -46,7 +46,7 @@ RLink uses Windows drive mapping and Cloud Files, with no additional mount drive
 
 ### Linux and macOS
 
-Linux and macOS use built-in protocol clients and FUSE to mount remote folders. No platform requires rclone.
+Linux and macOS use built-in protocol clients and FUSE to mount remote folders.
 
 | Platform | Requirements | Verification |
 | --- | --- | --- |
