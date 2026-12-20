@@ -30,7 +30,7 @@ In this Windows example, select **Mount** beside **Studio Library** to open it a
 
 ### Windows installation
 
-For Windows 10 22H2 and Windows 11 x64, download a package from [GitHub Releases](https://github.com/Colzry/RLink/releases/latest) or [build from source](#build-from-source).
+RLink supports Windows 10 22H2 and Windows 11 x64.
 
 | File | When to use it |
 | --- | --- |
@@ -46,7 +46,7 @@ RLink uses Windows drive mapping and Cloud Files, with no additional mount drive
 
 ### Linux and macOS
 
-The v0.1.0 downloads on GitHub are Windows packages. For Linux or macOS, download [Actions artifacts](#automated-builds) or [build from source](#build-from-source). RLink uses its own protocol clients on these platforms. No platform requires rclone.
+Linux and macOS use built-in protocol clients and FUSE to mount remote folders. No platform requires rclone.
 
 | Platform | Requirements | Verification |
 | --- | --- | --- |
@@ -92,7 +92,7 @@ When a tray is available, closing the window keeps mounts and shares active. Cli
 
 By default, RLink checks [GitHub Releases](https://github.com/Colzry/RLink/releases) once in the background at launch, including when starting in the tray. Turn off **Settings → Check for updates at startup** to skip this request. **Check now** still works when automatic checks are off.
 
-When a newer stable version is available, RLink shows it in the window and tray menu. **View release** opens the release page in your browser. You decide whether to download and install it. The check uses the public GitHub API without sending your saved connections or credentials.
+When a newer stable version is available, RLink shows it in the window and tray menu. **View release** opens the release page in your browser. The check uses the public GitHub API without sending your saved connections or credentials.
 
 [![Settings with startup update checks enabled and a link to the GitHub repository](docs/images/settings-en.png)](docs/images/settings-en.png)
 
@@ -106,19 +106,6 @@ Linux stores data in `$XDG_DATA_HOME/rlink` or `~/.local/share/rlink`. macOS use
 - For WebDAV, FTP and built-in SMB mounts, close editors before unmounting. If an upload fails, the drive stays mounted. Check **Activity log**, resolve the error and try again. After an unexpected shutdown, check the cache for unsent files before deleting anything.
 - Remount a cached drive to see changes made on another device. Avoid concurrent edits to the same file. Windows filename restrictions apply.
 - For SMB account conflicts, use the same account as the existing Windows connection or enable **Compatibility mode**. Read-only SMB mounts and custom ports also use the built-in client.
-
-## Automated builds
-
-Sign in to GitHub, open a successful [Build packages](https://github.com/Colzry/RLink/actions/workflows/packages.yml) run and download the relevant ZIP under **Artifacts**. Each archive includes `SHA256SUMS` and is retained for 14 days.
-
-| Artifact | Contents |
-| --- | --- |
-| RLink-Windows-x64 | Portable EXE, setup EXE and MSI |
-| RLink-Linux-x64 | Debian / Ubuntu DEB and portable tar.gz |
-| RLink-macOS-Intel | x86_64 DMG for Intel Macs |
-| RLink-macOS-Apple-Silicon | arm64 DMG for Apple silicon Macs |
-
-Pushes to `main`, pull requests targeting `main` and `v*` tags trigger builds. Maintainers can also select **Run workflow**. The workflow leaves GitHub Releases unchanged. Both Mac builds are ad hoc signed, have no Apple notarization and require a separate macFUSE installation.
 
 ## Build from source
 
