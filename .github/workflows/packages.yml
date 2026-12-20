@@ -60,6 +60,7 @@ jobs:
       - name: Build and test Linux packages
         if: runner.os == 'Linux'
         run: |
+          trap 'echo "::error::Linux packaging failed on line $LINENO ($BASH_COMMAND)"' ERR
           sudo apt-get update
           sudo apt-get install -y libssl-dev pkg-config fonts-dejavu-core fuse3
           cargo test --locked --release
@@ -70,7 +71,7 @@ jobs:
           test -x "$RUNNER_TEMP/unpacked/usr/bin/rlink"
           cmp "$RUNNER_TEMP"/RLink-*/rlink "$RUNNER_TEMP/unpacked/usr/bin/rlink"
           ldd "$RUNNER_TEMP/unpacked/usr/bin/rlink" | tee "$RUNNER_TEMP/libs"
-          ! grep 'not found' "$RUNNER_TEMP/libs"
+          if grep 'not found' "$RUNNER_TEMP/libs"; then exit 1; fi
       - name: Build and verify macOS disk image
         if: runner.os == 'macOS'
         env:
@@ -79,6 +80,8 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: '13.0'
           PKG_CONFIG_ALLOW_CROSS: '1'
         run: |
+          set -o pipefail
+          trap 'echo "::error::macOS packaging failed on line $LINENO ($BASH_COMMAND)"' ERR
           rustup target add "$RLINK_TARGET"
           command -v pkg-config || brew install pkgconf
           # Extract the universal development library without loading a system extension.
@@ -86,24 +89,29 @@ jobs:
           curl -fL --retry 3 -o fuse.dmg https://github.com/macfuse/macfuse/releases/download/macfuse-5.5.0/macfuse-5.5.0.dmg
           echo "92c21ef2db4199bcf5bddc8e6efb57b23ecb9715f74ab38cba2c77ab226d3830  fuse.dmg" | shasum -a 256 -c -
           hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/fuse" fuse.dmg
-          pkgutil --expand-full "$RUNNER_TEMP/fuse/Extras/macFUSE 5.5.0.pkg" "$RUNNER_TEMP/sdk"
+          mkdir sdk
+          tar -xf "$RUNNER_TEMP/fuse/Extras/macFUSE 5.5.0.pkg" -C sdk Core.pkg/Payload
+          tar -xf sdk/Core.pkg/Payload -C sdk ./usr/local/lib/libfuse.2.dylib ./usr/local/lib/pkgconfig/fuse.pc
           hdiutil detach "$RUNNER_TEMP/fuse"
-          lib="$RUNNER_TEMP/sdk/Core.pkg/Payload/usr/local/lib"
-          lipo -verify_arch "$ARCH" "$lib/libfuse.2.dylib"
+          lib="$RUNNER_TEMP/sdk/usr/local/lib"
+          lipo "$lib/libfuse.2.dylib" -verify_arch "$ARCH"
           sudo mkdir -p /usr/local/lib/pkgconfig
           sudo cp "$lib/libfuse.2.dylib" /usr/local/lib/
           sudo ln -sf libfuse.2.dylib /usr/local/lib/libfuse.dylib
           sudo cp "$lib/pkgconfig/fuse.pc" /usr/local/lib/pkgconfig/
           export PKG_CONFIG_PATH=/usr/local/lib/pkgconfig
           cd "$GITHUB_WORKSPACE"
-          sh scripts/package-macos.sh
+          sh scripts/package-macos.sh 2>&1 | tee "$RUNNER_TEMP/build.log" || {
+            tail -n 12 "$RUNNER_TEMP/build.log" | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          }
           bin="target/$RLINK_TARGET/release/rlink"
           test "$(lipo -archs "$bin")" = "$ARCH"
           otool -L "$bin"
           hdiutil verify dist/*.dmg
           hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/check" dist/*.dmg
           codesign --verify --strict "$RUNNER_TEMP/check/RLink.app"
-          lipo -verify_arch "$ARCH" "$RUNNER_TEMP/check/RLink.app/Contents/MacOS/rlink"
+          lipo "$RUNNER_TEMP/check/RLink.app/Contents/MacOS/rlink" -verify_arch "$ARCH"
           hdiutil detach "$RUNNER_TEMP/check"
       - name: Calculate checksums
         shell: bash
