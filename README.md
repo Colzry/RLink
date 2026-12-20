@@ -21,7 +21,7 @@
 ## 主要功能
 
 - **挂载盘符。** 为 WebDAV、SMB、FTP 或显式 FTPS 指定盘符，连接成功后自动打开资源管理器。
-- **按需读取。** WebDAV 和内置 SMB 客户端可以只读取播放器请求的视频片段。FTP 在首次访问时缓存整个文件。
+- **按需读取。** WebDAV、内置 SMB 客户端和支持断点续传的 FTP/FTPS 可按播放器请求读取视频片段。
 - **本地分享。** 自行选择文件夹、监听地址、端口和登录凭据，默认只读。
 - **后台运行。** 从托盘管理盘符和分享，按连接选择登录后自动恢复的项目。
 - **中英文切换。** 在设置中切换语言，主窗口和托盘菜单同步生效。
@@ -34,13 +34,17 @@
 
 | 文件 | 适用场景 |
 | --- | --- |
-| `RLink-0.1.0-x64-setup.exe` | 使用图形向导安装到当前 Windows 账户 |
-| `RLink-0.1.0-x64.msi` | 通过 Windows Installer 安装 |
+| `RLink-0.1.0-x64-setup.exe` | 首页直接显示安装目录。可编辑路径或点击 **Browse** 选择文件夹，再点击 **Install** |
+| `RLink-0.1.0-x64.msi` | 通过 Windows Installer 打开相同的安装向导 |
 | `RLink.exe` | 免安装，直接运行 |
 
-两个安装包均可离线使用。RLink 使用 Windows 自带的盘符映射和云文件功能，无需安装额外挂载驱动。使用云文件功能时，`%LOCALAPPDATA%` 所在的本地磁盘需使用 NTFS，且系统的 `CldFlt` 服务应可用。
+两个安装包均可离线使用，默认安装到 `C:\Program Files\RLink`，供所有用户使用。安装时可能需要管理员确认。选择 `D:\Apps` 后，向导会自动补上 `RLink`，已有同名目录时不会重复添加。默认创建开始菜单和桌面快捷方式，取消勾选 **Create a desktop shortcut** 即可跳过桌面快捷方式。
 
-**首次启动默认使用英文。** 打开 **Settings → Language → 简体中文**，主窗口和托盘菜单会立即切换为中文。RLink 会为当前 Windows 账户记住这项设置。
+RLink 使用 Windows 自带的盘符映射和云文件功能，无需安装额外挂载驱动。使用云文件功能时，`%LOCALAPPDATA%` 所在的本地磁盘需使用 NTFS，且系统的 `CldFlt` 服务应可用。
+
+**卸载程序**　等文件传输结束后，在系统托盘右键选择「退出 RLink」。双击安装目录中的 `Uninstall.exe`，按提示确认卸载。也可以在 Windows 设置的「应用」中卸载 RLink。连接配置会保留。免安装版退出后删除 `RLink.exe` 即可。
+
+**界面语言**跟随当前 Windows 用户的显示语言。中文系统默认使用简体中文，其他语言默认使用英文。可在「设置 → 界面语言」中切换，主窗口与托盘菜单会记住手动选择。
 
 ### 挂载远程盘符
 
@@ -51,14 +55,14 @@
 | 协议 | 填写示例 | 说明 |
 | --- | --- | --- |
 | WebDAV | `https://cloud.example.org/dav/` | 填写最终服务地址。单独填写的端口优先，留空则沿用地址中的端口或 HTTP/HTTPS 默认端口。 |
-| SMB | 服务器 `nas.example.org`，共享名 `Public/Photos` | 主机和共享名分开填写，按需指定域。使用 445 端口的可写连接默认由 Windows 映射。 |
+| SMB | 服务器 `nas.example.org`，共享名 `Public/Photos` | 共享名和子目录可留空。留空时，盘符下列出服务器公开的磁盘共享。若服务器禁止列举共享，请填写共享名。指定共享时，445 端口的可写连接默认由 Windows 映射。 |
 | FTP / FTPS | 服务器 `ftp.example.org`，远程目录 `/media` | 目录留空时使用登录目录。普通 FTP 明文传输账号和数据，服务器支持时建议开启「显式 FTPS」。 |
 
-如果播放 WebDAV 视频时拖动进度条很慢，请确认服务器支持 HTTP Range 请求。
+跳转播放需要 WebDAV 服务端支持 HTTP Range，或 FTP/FTPS 服务端支持 REST。若 FTP 服务端不支持断点读取，首次访问会完整缓存文件。播放器的预读、资源管理器生成缩略图等操作也会触发读取。已读片段保留在本地，正常卸载后清理。
 
 ### 通过 WebDAV 分享本地文件夹
 
-选择「本地分享」，浏览并选定文件夹，设置用户名和至少 8 位的密码。若对方只需查看或下载，保留默认的「只读」即可。
+选择「本地分享」，浏览并选定文件夹，设置用户名和密码。分享密码不能为空，建议使用较长的独立密码。若对方只需查看或下载，保留默认的「只读」即可。
 
 - **只在本机使用**时，监听地址选择 `127.0.0.1`。例如，端口设为 `8080` 后，可在本机通过 `http://127.0.0.1:8080/` 访问。
 - **供局域网内其他设备访问**时，在「监听地址」中选择本机的局域网 IPv4 地址。依次点击「检查配置」和「保存并分享」，然后「复制地址」，将其填入另一台设备的 WebDAV 客户端。
@@ -99,7 +103,7 @@ cargo clippy --locked --all-targets -- -D warnings
 ./scripts/package.ps1
 ```
 
-打包脚本在 `dist\` 下生成上述三个文件。构建机首次缺少 WiX 3.14.1 时，脚本会下载并校验工具包。
+打包脚本在 `dist\` 下生成上述三个文件。构建机首次缺少 WiX 4.0.6 时，脚本会下载并校验工具包。
 
 <details>
 <summary>盘符、托盘和视频播放测试</summary>
@@ -121,6 +125,14 @@ cargo test --locked --release --bin rlink -- --include-ignored --test-threads=1
 ```powershell
 cargo test --locked --release --lib tests::live_video_playback -- --exact --ignored --test-threads=1
 cargo test --locked --release --lib live_video_playback_smb -- --ignored --test-threads=1
+```
+
+要测量内置 SMB 的跳转速度，请将 `RLINK_SMB_VIDEO` 设为挂载根目录下的视频相对路径（至少 128 MiB）。测试会在六个位置各读取 4 MiB。若已设置 `RLINK_FFMPEG`，还会在指定时间点分别解码两次并比较首帧。请将示例中的秒数改为片长范围内的时间点。
+
+```powershell
+$env:RLINK_SMB_VIDEO = 'Movies/sample.mp4'
+$env:RLINK_SMB_SEEKS = '900,3600,1500'
+cargo test --locked --release --lib live_video_playback_seek_smb -- --ignored --nocapture --test-threads=1
 ```
 
 </details>
@@ -149,8 +161,8 @@ Remove-Item Env:RLINK_DOC_IMAGES
 | WebDAV 与 HTTP | [dav-server](https://github.com/messense/dav-server-rs)、[ureq](https://github.com/algesten/ureq)、[quick-xml](https://github.com/tafia/quick-xml)、[hyper](https://github.com/hyperium/hyper)、[hyper-util](https://github.com/hyperium/hyper-util) |
 | SMB、FTP 与 FTPS | [smb-rs](https://github.com/afiffon/smb-rs)、[SuppaFTP](https://github.com/veeso/suppaftp) |
 | 托盘、菜单与开机自启动 | [tray-icon](https://github.com/tauri-apps/tray-icon)、[muda](https://github.com/tauri-apps/muda)、[winreg](https://github.com/gentoo90/winreg-rs) |
-| 异步任务与事件 | [Tokio](https://github.com/tokio-rs/tokio)、[async-channel](https://github.com/smol-rs/async-channel) |
-| 构建与打包 | [Rust](https://www.rust-lang.org/)、[resvg](https://github.com/linebender/resvg)、[embed-resource](https://github.com/nabijaczleweli/rust-embed-resource)、[WiX Toolset](https://github.com/wixtoolset/wix3) |
+| 异步任务与事件 | [Rayon](https://github.com/rayon-rs/rayon)、[Tokio](https://github.com/tokio-rs/tokio)、[async-channel](https://github.com/smol-rs/async-channel) |
+| 构建与打包 | [Rust](https://www.rust-lang.org/)、[resvg](https://github.com/linebender/resvg)、[embed-resource](https://github.com/nabijaczleweli/rust-embed-resource)、[WiX Toolset](https://github.com/wixtoolset/wix) |
 
 <details>
 <summary>其他依赖与测试工具</summary>

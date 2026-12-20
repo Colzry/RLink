@@ -21,7 +21,7 @@ Select **Mount** beside **Studio Library** to open it as `Z:\`. **Share** beside
 ## Features
 
 - **Windows drives.** Assign a drive letter to WebDAV, SMB, FTP or explicit FTPS. File Explorer opens the drive when it connects.
-- **On-demand reads.** WebDAV and the built-in SMB client can fetch just the part of a video your player requests. FTP caches the full file on first access.
+- **On-demand reads.** WebDAV, the built-in SMB client and FTP/FTPS servers with restart support can fetch just the part of a video your player requests.
 - **Local sharing.** Choose a folder, listening address, port and credentials. Shares start in read-only mode by default.
 - **Background connections.** Manage drives and shares from the tray. Choose which ones to restore when you sign in.
 - **English and Simplified Chinese.** Switch the window and tray menu together in Settings.
@@ -34,13 +34,17 @@ For Windows 10 22H2 and Windows 11 x64, download a package from [GitHub Releases
 
 | File | When to use it |
 | --- | --- |
-| `RLink-0.1.0-x64-setup.exe` | Run the setup wizard to install for your Windows account. |
-| `RLink-0.1.0-x64.msi` | Install directly with Windows Installer. |
+| `RLink-0.1.0-x64-setup.exe` | The first screen shows the install folder. Edit the path or select **Browse**, then **Install**. |
+| `RLink-0.1.0-x64.msi` | Open the same setup wizard with Windows Installer. |
 | `RLink.exe` | Run the app without installing it. |
 
-Both installers work offline. RLink uses Windows drive mapping and Cloud Files, with no additional mount driver to install. Cloud Files requires a local NTFS volume for `%LOCALAPPDATA%` and the Windows `CldFlt` service.
+Both installers work offline and install for all users in `C:\Program Files\RLink` by default. Windows may ask for administrator approval. Selecting `D:\Apps` adds an `RLink` subfolder automatically. Selecting an existing `RLink` folder keeps that path. Clear **Create a desktop shortcut** to keep only the Start menu shortcut.
 
-**Language** defaults to English. Choose **Settings → Language → 简体中文** to switch the window and tray menu immediately. RLink remembers your choice for this Windows account.
+RLink uses Windows drive mapping and Cloud Files, with no additional mount driver to install. Cloud Files requires a local NTFS volume for `%LOCALAPPDATA%` and the Windows `CldFlt` service.
+
+**Uninstalling RLink**  Wait for transfers to finish, then right-click the tray icon and choose **Quit RLink**. Run `Uninstall.exe` in the installation folder and confirm removal, or uninstall RLink from Apps in Windows Settings. Your saved connections are kept. For the portable edition, quit RLink and delete `RLink.exe`.
+
+**Language** follows the Windows display language for your account. Chinese locales default to Simplified Chinese, all others to English. Choose **Settings → Language** to override this for both the window and tray menu.
 
 ### Mount a drive
 
@@ -51,14 +55,14 @@ Both installers work offline. RLink uses Windows drive mapping and Cloud Files, 
 | Protocol | Example | Connection details |
 | --- | --- | --- |
 | WebDAV | `https://cloud.example.org/dav/` | Use the final URL. A separate port overrides the URL port. Leave it blank to use the URL or the HTTP/HTTPS default. |
-| SMB | Server `nas.example.org`, share `Public/Photos` | Enter the share separately from the host. Add a domain if needed. Writable connections on port 445 use Windows mapping by default. |
+| SMB | Server `nas.example.org`, share `Public/Photos` | Leave the share and subfolder blank to list disk shares under the drive. If the server disables enumeration, specify a share. Writable connections to a named share on port 445 use Windows mapping by default. |
 | FTP / FTPS | Server `ftp.example.org`, folder `/media` | Leave the folder blank for the login directory. Enable **Explicit FTPS** if available. Plain FTP sends credentials and data unencrypted. |
 
-If seeking through a WebDAV video is slow, check whether the server supports HTTP Range requests.
+Seeking needs HTTP Range on WebDAV or REST on FTP/FTPS. FTP servers without restart support require a full file download on first access. Player buffering and Explorer thumbnails can also trigger reads. Cached ranges are cleared on normal unmount.
 
 ### Share a folder over WebDAV
 
-Choose **Local share**, browse to a folder and set a username and a password of at least eight characters. Keep **Read only** enabled unless the other device needs to change files.
+Choose **Local share**, browse to a folder and set a username and password. The password cannot be empty. We recommend a long, unique password. Keep **Read only** enabled unless the other device needs to change files.
 
 - **This PC only** binds to `127.0.0.1`. For example, use `http://127.0.0.1:8080/` to try the share on the same computer.
 - **Another device on your LAN** needs a private IPv4 address from the **Listen address** list. Choose **Check settings → Save and share**, then **Copy URL** and enter that URL in the other device’s WebDAV client.
@@ -99,7 +103,7 @@ cargo clippy --locked --all-targets -- -D warnings
 ./scripts/package.ps1
 ```
 
-The packaging script produces all three files in `dist\`. It downloads and verifies WiX 3.14.1 on the build machine if needed.
+The packaging script produces all three files in `dist\`. It downloads and verifies WiX 4.0.6 on the build machine if needed.
 
 <details>
 <summary>Drive, tray and playback tests</summary>
@@ -121,6 +125,14 @@ Run only the test for the service you configured. Each test selects the smallest
 ```powershell
 cargo test --locked --release --lib tests::live_video_playback -- --exact --ignored --test-threads=1
 cargo test --locked --release --lib live_video_playback_smb -- --ignored --test-threads=1
+```
+
+To measure seeks on the built-in SMB client, set `RLINK_SMB_VIDEO` to the path of a video of at least 128 MiB relative to the mount root. The test reads 4 MiB at six positions. With `RLINK_FFMPEG` set, it also decodes each timestamp twice and compares the first frames. Choose timestamps in seconds within the video duration.
+
+```powershell
+$env:RLINK_SMB_VIDEO = 'Movies/sample.mp4'
+$env:RLINK_SMB_SEEKS = '900,3600,1500'
+cargo test --locked --release --lib live_video_playback_seek_smb -- --ignored --nocapture --test-threads=1
 ```
 
 </details>
@@ -149,8 +161,8 @@ Thank you to the people who build and maintain these projects. [CPUI](https://gi
 | WebDAV and HTTP | [dav-server](https://github.com/messense/dav-server-rs), [ureq](https://github.com/algesten/ureq), [quick-xml](https://github.com/tafia/quick-xml), [hyper](https://github.com/hyperium/hyper), [hyper-util](https://github.com/hyperium/hyper-util) |
 | SMB, FTP and FTPS | [smb-rs](https://github.com/afiffon/smb-rs), [SuppaFTP](https://github.com/veeso/suppaftp) |
 | Tray, menus and sign-in | [tray-icon](https://github.com/tauri-apps/tray-icon), [muda](https://github.com/tauri-apps/muda), [winreg](https://github.com/gentoo90/winreg-rs) |
-| Async tasks and events | [Tokio](https://github.com/tokio-rs/tokio), [async-channel](https://github.com/smol-rs/async-channel) |
-| Build and packaging | [Rust](https://www.rust-lang.org/), [resvg](https://github.com/linebender/resvg), [embed-resource](https://github.com/nabijaczleweli/rust-embed-resource), [WiX Toolset](https://github.com/wixtoolset/wix3) |
+| Async tasks and events | [Rayon](https://github.com/rayon-rs/rayon), [Tokio](https://github.com/tokio-rs/tokio), [async-channel](https://github.com/smol-rs/async-channel) |
+| Build and packaging | [Rust](https://www.rust-lang.org/), [resvg](https://github.com/linebender/resvg), [embed-resource](https://github.com/nabijaczleweli/rust-embed-resource), [WiX Toolset](https://github.com/wixtoolset/wix) |
 
 <details>
 <summary>Additional libraries and test tools</summary>
