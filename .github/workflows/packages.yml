@@ -1,0 +1,119 @@
+name: Build packages
+on:
+  push:
+    branches: [main, codex/ci-packages]
+    tags: ['v*']
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Windows-x64
+            runner: windows-2025
+          - platform: Linux-x64
+            runner: ubuntu-22.04
+          - platform: macOS-Intel
+            runner: macos-15
+            target: x86_64-apple-darwin
+            arch: x86_64
+          - platform: macOS-Apple-Silicon
+            runner: macos-15
+            target: aarch64-apple-darwin
+            arch: arm64
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc -Vv
+      - name: Build and test Windows installers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo test --locked --release --features windows-installer
+          if ($LASTEXITCODE) { throw 'Windows tests failed' }
+          ./scripts/package.ps1
+          foreach ($pattern in 'RLink.exe','*-setup.exe','*.msi') {
+            if (!(Get-Item "dist/$pattern" -ErrorAction Stop).Length) { throw "Missing $pattern" }
+          }
+      - name: Build and test Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev pkg-config fonts-dejavu-core fuse3
+          cargo test --locked --release
+          sh scripts/package-linux.sh
+          sh scripts/package-deb.sh
+          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP"
+          dpkg-deb -x dist/*.deb "$RUNNER_TEMP/unpacked"
+          test -x "$RUNNER_TEMP/unpacked/usr/bin/rlink"
+          cmp "$RUNNER_TEMP"/RLink-*/rlink "$RUNNER_TEMP/unpacked/usr/bin/rlink"
+          ldd "$RUNNER_TEMP/unpacked/usr/bin/rlink" | tee "$RUNNER_TEMP/libs"
+          ! grep 'not found' "$RUNNER_TEMP/libs"
+      - name: Build and verify macOS disk image
+        if: runner.os == 'macOS'
+        env:
+          RLINK_TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+          PKG_CONFIG_ALLOW_CROSS: '1'
+        run: |
+          rustup target add "$RLINK_TARGET"
+          command -v pkg-config || brew install pkgconf
+          # Extract the universal development library without loading a system extension.
+          cd "$RUNNER_TEMP"
+          curl -fL --retry 3 -o fuse.dmg https://github.com/macfuse/macfuse/releases/download/macfuse-5.5.0/macfuse-5.5.0.dmg
+          echo "92c21ef2db4199bcf5bddc8e6efb57b23ecb9715f74ab38cba2c77ab226d3830  fuse.dmg" | shasum -a 256 -c -
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/fuse" fuse.dmg
+          pkgutil --expand-full "$RUNNER_TEMP/fuse/Extras/macFUSE 5.5.0.pkg" "$RUNNER_TEMP/sdk"
+          hdiutil detach "$RUNNER_TEMP/fuse"
+          lib="$RUNNER_TEMP/sdk/Core.pkg/Payload/usr/local/lib"
+          lipo -verify_arch "$ARCH" "$lib/libfuse.2.dylib"
+          sudo mkdir -p /usr/local/lib/pkgconfig
+          sudo cp "$lib/libfuse.2.dylib" /usr/local/lib/
+          sudo ln -sf libfuse.2.dylib /usr/local/lib/libfuse.dylib
+          sudo cp "$lib/pkgconfig/fuse.pc" /usr/local/lib/pkgconfig/
+          export PKG_CONFIG_PATH=/usr/local/lib/pkgconfig
+          cd "$GITHUB_WORKSPACE"
+          sh scripts/package-macos.sh
+          bin="target/$RLINK_TARGET/release/rlink"
+          test "$(lipo -archs "$bin")" = "$ARCH"
+          otool -L "$bin"
+          hdiutil verify dist/*.dmg
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/check" dist/*.dmg
+          codesign --verify --strict "$RUNNER_TEMP/check/RLink.app"
+          lipo -verify_arch "$ARCH" "$RUNNER_TEMP/check/RLink.app/Contents/MacOS/rlink"
+          hdiutil detach "$RUNNER_TEMP/check"
+      - name: Calculate checksums
+        shell: bash
+        run: |
+          cd dist
+          if command -v sha256sum >/dev/null; then sha256sum * > ../SHA256SUMS; else shasum -a 256 * > ../SHA256SUMS; fi
+          mv ../SHA256SUMS .
+      - uses: actions/upload-artifact@v6
+        with:
+          name: RLink-${{ matrix.platform }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

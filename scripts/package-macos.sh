@@ -5,9 +5,10 @@ cd "$(dirname "$0")/.."
 export PKG_CONFIG_PATH="/usr/local/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 pkg-config --atleast-version=2.6 fuse || { echo "Install macFUSE and pkg-config first" >&2; exit 1; }
 export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-13.0}
-cargo build --locked --release --bin rlink
+target=${RLINK_TARGET:-$(rustc -vV | awk '/^host:/ {print $2}')}
+cargo build --locked --release --target "$target" --bin rlink
 version=$(awk -F '"' '/^version = / {print $2; exit}' Cargo.toml)
-binary=${CARGO_TARGET_DIR:-target}/release/rlink
+binary=${CARGO_TARGET_DIR:-target}/$target/release/rlink
 arch=$(lipo -archs "$binary" | tr ' ' '-')
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
