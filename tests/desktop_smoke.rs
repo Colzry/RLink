@@ -1,3 +1,4 @@
+#![cfg(windows)]
 use rlink::model::{self, Kind, Profile};
 use std::{net::TcpListener, process::Command, thread, time::Duration};
 #[test]

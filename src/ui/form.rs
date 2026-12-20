@@ -4,6 +4,7 @@ use anyhow::Context as _;
 pub(super) struct Form {
     pub p: Profile,
     port: String,
+    #[cfg(windows)]
     drives: Vec<(String, String)>,
     addresses: Vec<(String, String)>,
     reveal: bool,
@@ -28,6 +29,9 @@ impl Form {
         } else {
             p.port.to_string()
         };
+        #[cfg(unix)]
+        let _ = profiles;
+        #[cfg(windows)]
         let drives = ('A'..='Z')
             .rev()
             .map(|c| format!("{c}:"))
@@ -54,6 +58,7 @@ impl Form {
             .collect();
         Self {
             p,
+            #[cfg(windows)]
             drives,
             addresses,
             port,
@@ -126,11 +131,15 @@ impl Workspace {
             Kind::Share => lang::share_help(),
             Kind::Ftp => lang::ftp_help(),
             Kind::Smb if p.path.trim().trim_matches('/').is_empty() => lang::smb_root_help(),
+            #[cfg(unix)]
+            Kind::Smb => lang::smb_unix(),
+            #[cfg(windows)]
             Kind::Smb
                 if !p.readonly && !p.inplace && !p.compatibility && f.port.trim() == "445" =>
             {
                 lang::smb_help()
             }
+            #[cfg(windows)]
             Kind::Smb => lang::smb_compat_help(),
         };
         ui.column()
@@ -154,6 +163,20 @@ impl Workspace {
                         },
                     );
                     if !share {
+                        #[cfg(unix)]
+                        ui.row().w_fill().gap(8).items_end().children(|ui| {
+                            field(ui, lang::drive(), &mut p.drive, lang::mount_hint());
+                            if ui
+                                .button(lang::browse())
+                                .icon(I::FolderOpen)
+                                .outline()
+                                .clicked()
+                                && let Some(path) = rfd::FileDialog::new().pick_folder()
+                            {
+                                p.drive = path.to_string_lossy().into_owned()
+                            }
+                        });
+                        #[cfg(windows)]
                         ui.column().w(152).gap(6).children(|ui| {
                             ui.text(lang::drive()).font_semibold().text_size(13);
                             ui.select(&mut p.drive, &f.drives).w_fill();
@@ -266,6 +289,7 @@ impl Workspace {
                 ui.flow().gap(18).children(|ui| {
                     ui.switch(&mut p.readonly, lang::read_only());
                     ui.switch(&mut p.auto, lang::auto_connect());
+                    #[cfg(windows)]
                     if smb {
                         ui.switch(&mut p.compatibility, lang::compatibility());
                     }

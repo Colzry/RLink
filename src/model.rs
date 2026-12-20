@@ -1,13 +1,12 @@
 use crate::i18n as lang;
+#[cfg(unix)]
+pub use crate::storage::{data_dir, drive_used};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::{
-    fs,
-    io::Write,
-    net::Ipv4Addr,
-    path::{Path, PathBuf},
-    ptr::null,
-};
+use std::{fs, io::Write, net::Ipv4Addr, path::Path};
+#[cfg(windows)]
+use std::{path::PathBuf, ptr::null};
+#[cfg(windows)]
 use windows_sys::Win32::{
     Foundation::LocalFree, Security::Cryptography::*, Storage::FileSystem::GetLogicalDrives,
 };
@@ -60,6 +59,7 @@ pub struct Profile {
     pub auto: bool,
 }
 
+#[cfg(windows)]
 pub fn drive_used(drive: &str) -> bool {
     let Some(c @ b'A'..=b'Z') = drive.bytes().next() else {
         return true;
@@ -83,6 +83,9 @@ pub fn interfaces() -> Vec<String> {
 
 impl Profile {
     pub fn new(kind: Kind, others: &[Self]) -> Self {
+        #[cfg(unix)]
+        let drive = crate::storage::free_folder(others);
+        #[cfg(windows)]
         let drive = ('D'..='Z')
             .rev()
             .map(|c| format!("{c}:"))
@@ -100,7 +103,7 @@ impl Profile {
             }
         }
         Self {
-            id: getrandom::u64().expect("Windows RNG"),
+            id: getrandom::u64().expect("system RNG"),
             kind,
             name: String::new(),
             host: if kind == Kind::Share {
@@ -122,12 +125,23 @@ impl Profile {
         }
     }
     pub fn native_smb(&self) -> bool {
-        self.kind == Kind::Smb
+        cfg!(windows)
+            && self.kind == Kind::Smb
             && !self.path.trim_matches('/').is_empty()
             && self.port == 445
             && !self.readonly
             && !self.inplace
             && !self.compatibility
+    }
+    pub fn mount_path(&self) -> String {
+        #[cfg(windows)]
+        {
+            format!("{}\\", self.drive)
+        }
+        #[cfg(unix)]
+        {
+            self.drive.clone()
+        }
     }
     pub fn uses_projection(&self) -> bool {
         !self.share() && !self.native_smb()
@@ -196,6 +210,12 @@ impl Profile {
             ensure!(!field.chars().any(char::is_control), lang::control_chars());
         }
         if !self.share() {
+            #[cfg(unix)]
+            ensure!(
+                crate::storage::valid_folder(&self.drive),
+                lang::drive_required()
+            );
+            #[cfg(windows)]
             ensure!(
                 self.drive.len() == 2
                     && self.drive.ends_with(':')
@@ -237,7 +257,7 @@ impl Profile {
                 );
                 ensure!(
                     Path::new(&self.path).is_absolute()
-                        && self.path.as_bytes().get(1) == Some(&b':'),
+                        && (!cfg!(windows) || self.path.as_bytes().get(1) == Some(&b':')),
                     lang::folder_required()
                 );
                 ensure!(
@@ -251,7 +271,8 @@ impl Profile {
     }
 }
 
-fn dpapi(data: &mut [u8], encrypt: bool) -> Result<Vec<u8>> {
+#[cfg(windows)]
+fn protect(_dir: &Path, data: &mut [u8], encrypt: bool) -> Result<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB {
         cbData: data.len().try_into()?,
         pbData: data.as_mut_ptr(),
@@ -289,6 +310,9 @@ fn dpapi(data: &mut [u8], encrypt: bool) -> Result<Vec<u8>> {
     }
 }
 
+#[cfg(unix)]
+use crate::storage::protect;
+#[cfg(windows)]
 pub fn data_dir() -> Result<PathBuf> {
     let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA").context(lang::data_missing())?)
         .join("RLink");
@@ -301,7 +325,8 @@ pub fn load(dir: &Path) -> Result<Vec<Profile>> {
     if !file.try_exists()? {
         return Ok(vec![]);
     }
-    let profiles: Vec<Profile> = serde_json::from_slice(&dpapi(&mut fs::read(file)?, false)?)?;
+    let profiles: Vec<Profile> =
+        serde_json::from_slice(&protect(dir, &mut fs::read(file)?, false)?)?;
     for p in &profiles {
         p.validate()?
     }
@@ -310,7 +335,7 @@ pub fn load(dir: &Path) -> Result<Vec<Profile>> {
 
 pub fn save(dir: &Path, profiles: &[Profile]) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
-    file.write_all(&dpapi(&mut serde_json::to_vec(profiles)?, true)?)?;
+    file.write_all(&protect(dir, &mut serde_json::to_vec(profiles)?, true)?)?;
     file.as_file().sync_all()?;
     file.persist(dir.join("profiles.dat"))?;
     Ok(())

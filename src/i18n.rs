@@ -32,6 +32,7 @@ impl Language {
             Self::Chinese => "zh-CN",
         }
     }
+    #[cfg(any(windows, test))]
     fn from_lang_id(id: u16) -> Self {
         // The low ten bits are the primary language, independent of region/script.
         if id & 0x03ff == 0x04 {
@@ -40,6 +41,19 @@ impl Language {
             Self::English
         }
     }
+    #[cfg(unix)]
+    pub fn system() -> Self {
+        if sys_locale::get_locale().is_some_and(|s| {
+            s.split(['-', '_'])
+                .next()
+                .is_some_and(|lang| lang.eq_ignore_ascii_case("zh"))
+        }) {
+            Self::Chinese
+        } else {
+            Self::English
+        }
+    }
+    #[cfg(windows)]
     pub fn system() -> Self {
         Self::from_lang_id(unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() })
     }
@@ -70,7 +84,8 @@ impl Language {
 }
 
 macro_rules! messages {
-    ($($key:ident => $en:literal, $zh:literal;)*) => {$(
+    ($($(#[$meta:meta])* $key:ident => $en:literal, $zh:literal;)*) => {$(
+        $(#[$meta])*
         pub fn $key()->&'static str {
             match Language::current(){
                 Language::English=>$en,
@@ -90,6 +105,17 @@ macro_rules! formatted {
     )*};
 }
 
+#[cfg(unix)]
+messages! {
+    vault_error => "Unlock your system keyring to read or save connections.", "请解锁系统钥匙串后读取或保存连接。";
+    close_files => "Close open files before unmounting.", "卸载前请先关闭已打开的文件。";
+    mount_hint => "Choose an empty folder", "选择一个空目录";
+    smb_unix => "Uses the built-in SMB client and reads files on demand.", "使用内置 SMB 客户端，按需读取文件。";
+}
+#[cfg(target_os = "linux")]
+messages! { fuse_error => "Check FUSE 3, fusermount3 and /dev/fuse permissions.", "请检查 FUSE 3、fusermount3 和 /dev/fuse 权限。"; }
+#[cfg(target_os = "macos")]
+messages! { fuse_error => "Install and enable macFUSE to mount remote folders.", "请安装并启用 macFUSE 后挂载远程目录。"; }
 messages! {
     auto_check => "Check for updates at startup", "启动时自动检查更新";
     update_help => "Check GitHub for stable releases. Downloads are manual.", "在后台检查 GitHub 正式版，不会自动下载安装。";
@@ -107,10 +133,16 @@ messages! {
     language => "Language", "界面语言";
     language_saved => "Language changed to English.", "已切换为简体中文。";
     quit_title => "Quit RLink?", "退出 RLink？";
+    #[cfg(windows)]
     quit_body => "Save and close remote files first. RLink will unmount all drives, then stop sharing.", "将先卸载所有盘符，再停止分享。请先保存并关闭远程文件。";
+    #[cfg(unix)]
+    quit_body => "Save and close remote files first. RLink will unmount all folders and stop sharing.", "将先卸载所有挂载目录，再停止分享。请先保存并关闭远程文件。";
     quit_confirm => "Disconnect and quit", "断开并退出";
     disconnect_title => "Disconnect everything?", "断开所有连接？";
+    #[cfg(windows)]
     disconnect_body => "Save and close remote files first. This will unmount all drives and stop sharing.", "将卸载所有盘符并停止分享。请先保存并关闭远程文件。";
+    #[cfg(unix)]
+    disconnect_body => "Close remote files first. All mounts and shares will stop.", "将卸载所有挂载目录并停止分享。请先保存并关闭远程文件。";
     disconnect_all => "Disconnect all", "全部断开";
     remove_title => "Remove connection?", "移除连接？";
     remove_profile => "Remove connection", "移除配置";
@@ -148,11 +180,17 @@ messages! {
     settings => "Settings", "设置";
     quit => "Quit RLink", "退出 RLink";
     startup => "Start at sign-in", "开机自启动";
+    #[cfg(windows)]
     startup_help => "Launch in the tray and connect items marked “Start with RLink”.", "登录 Windows 后在系统托盘运行，自动连接已勾选「随 RLink 启动」的项目。";
+    #[cfg(unix)]
+    startup_help => "Launch in the tray at sign-in and reconnect automatically.", "登录后在系统托盘运行，自动连接已勾选「随 RLink 启动」的项目。";
     tray_help => "Close to tray to keep connections active. Click the icon to reopen or right-click for options.", "关闭窗口后挂载和分享继续运行。单击托盘图标恢复窗口，右键管理连接或退出。";
     tray_missing => "The tray is unavailable. Closing the window will prompt you to quit.", "系统托盘不可用，关闭窗口将请求退出。";
     local_data => "Local data", "本地数据";
+    #[cfg(windows)]
     data_help => "Windows encrypts settings for your account. Wait for uploads to finish before unmounting.", "连接配置由 Windows 当前账户加密保存。请在文件上传完成后再卸载。";
+    #[cfg(unix)]
+    data_help => "Connection settings are encrypted with a key from your system keyring.", "使用系统钥匙串中的密钥加密连接配置。卸载前请等待上传完成。";
     open_data => "Open data folder", "打开数据目录";
     logs => "Activity log", "运行日志";
     clear => "Clear", "清空";
@@ -172,7 +210,10 @@ messages! {
     connection_name => "Connection name", "连接名称";
     project_example => "Project files", "例如，项目资料";
     nas_example => "Home NAS", "例如，家庭 NAS";
+    #[cfg(windows)]
     drive => "Drive letter", "挂载盘符";
+    #[cfg(unix)]
+    drive => "Mount folder", "挂载目录";
     listen => "Listen address", "监听地址";
     dav_url => "WebDAV URL", "WebDAV 地址";
     server => "Server", "服务器地址";
@@ -204,13 +245,19 @@ messages! {
     share_ok => "Folder accessible and port available.", "目录可访问，端口可用";
     connection_ok => "Connected. The folder is accessible.", "连接成功，目录可访问";
     all => "All connections", "全部连接";
+    #[cfg(windows)]
     mounts => "Drives", "远程挂载";
+    #[cfg(unix)]
+    mounts => "Mounts", "远程挂载";
     shares => "Shares", "本地分享";
     started => "RLink started", "RLink 已启动";
     removed => "Connection removed", "已移除连接";
     disconnect_first => "Disconnect first.", "请先断开连接";
     name_taken => "This connection name is already in use.", "已有同名连接";
+    #[cfg(windows)]
     drive_assigned => "Another connection uses this drive letter.", "盘符已分配给其他连接";
+    #[cfg(unix)]
+    drive_assigned => "Mount folders must not overlap.", "挂载目录不能重复或相互嵌套。";
     address_assigned => "Another share uses this address and port.", "该地址和端口已分配给其他分享";
     stop_share => "Stop sharing", "停止分享";
     start_share => "Start sharing", "启动分享";
@@ -227,7 +274,10 @@ messages! {
     show => "Show RLink", "显示主窗口";
     no_connections => "No saved connections", "暂无已保存的连接";
     failed => "Connection failed", "连接失败";
+    #[cfg(windows)]
     unmount_drive => "Unmount drive", "卸载盘符";
+    #[cfg(unix)]
+    unmount_drive => "Unmount", "卸载目录";
     open_folder => "Open folder", "打开文件夹";
     copy_share => "Copy share URL", "复制分享地址";
     edit_connection => "Edit connection", "编辑连接";
@@ -239,7 +289,10 @@ messages! {
     bad_port => "Port must be between 1 and 65535.", "端口范围为 1 – 65535";
     name_required => "Enter a connection name.", "请填写名称";
     control_chars => "Line breaks and control characters are not allowed.", "输入中不能含有换行符或控制字符";
+    #[cfg(windows)]
     drive_required => "Select a valid drive letter.", "请选择有效盘符";
+    #[cfg(unix)]
+    drive_required => "Choose an absolute mount path.", "请选择绝对路径作为挂载目录。";
     user_required => "Enter a username.", "请填写用户名";
     host_required => "Enter a hostname or IPv4 address. Enter the port and folder separately.", "请输入主机名或 IPv4 地址，端口和目录请单独填写";
     invalid_path => "Enter a remote folder without . or .. segments.", "请填写不含 . 或 .. 的远程目录";
@@ -258,8 +311,14 @@ messages! {
     port_busy => "Address unavailable or port in use.", "地址不可用或端口已占用";
     drive_busy => "Drive letter in use.", "盘符已占用";
     read_remote => "Could not read the remote folder.", "无法读取远程目录";
+    #[cfg(windows)]
     drive_taken => "Drive letter in use.", "盘符已被占用";
+    #[cfg(unix)]
+    drive_taken => "Choose an empty, unused mount folder.", "请选择未占用的空目录。";
+    #[cfg(windows)]
     unmount_error => "Could not unmount the drive.", "卸载盘符失败";
+    #[cfg(unix)]
+    unmount_error => "Could not unmount the folder.", "卸载目录失败";
     cloud_error => "Could not register the Cloud Files folder. Check the local NTFS volume and the CldFlt service.", "无法注册 Windows 云文件目录，请检查本地 NTFS 磁盘和 CldFlt 服务";
     no_links => "Links and junctions cannot be synced.", "不允许同步链接或目录联接";
     invalid_name => "Invalid filename encoding.", "文件名编码无效";

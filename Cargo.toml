@@ -5,17 +5,21 @@ edition = "2024"
 default-run = "rlink"
 license = "MIT"
 
+[features]
+windows-installer = []
+
 [[bin]]
+required-features = ["windows-installer"]
 name = "uninstall"
 path = "installer/uninstall.rs"
 
 [[bin]]
+required-features = ["windows-installer"]
 name = "setup"
 path = "installer/setup.rs"
 
 [dependencies]
 cpui = { version = "0.4.0", features = ["png"] }
-clipboard-win = "5"
 dav-server = { version = "0.12.1", default-features = false, features = ["localfs", "hyper"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "macros", "time"] }
 hyper = { version = "1", features = ["server", "http1"] }
@@ -28,27 +32,48 @@ serde_json = "1"
 semver = "1"
 url = "2"
 base64 = "0.22"
-windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_NetworkManagement_WNet", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_ApplicationInstallationAndServicing", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
 tempfile = "3"
 rfd = "0.17"
 getrandom = "0.4"
 chrono = "0.4"
 if-addrs = "0.15"
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
-tray-icon = { version = "0.28", default-features = false }
 
 async-channel = "2.5"
-winreg = "0.56"
 sha2 = "0.11"
 hex = "0.4"
-cloud-filter = "0.1.0"
-windows = {version="0.62.2",features=["Win32_Storage_CloudFilters","Win32_Storage_FileSystem"]}
 suppaftp = { version = "13.1",features=["native-tls"] }
 quick-xml = {version="0.39",features=["serialize"]}
 percent-encoding = "2"
 smb-rpc = "0.13"
 smb = {version = "0.13", default-features=false,features=["multi_threaded","sign","encrypt","std-fs-impls"]}
 rayon = "1"
+
+[target.'cfg(windows)'.dependencies]
+clipboard-win = "5"
+windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_NetworkManagement_WNet", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_ApplicationInstallationAndServicing", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
+winreg = "0.56"
+cloud-filter = "0.1.0"
+windows = {version="0.62.2",features=["Win32_Storage_CloudFilters","Win32_Storage_FileSystem"]}
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = { version = "0.28", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+fuser = "0.17"
+rustix = { version = "1", features = ["fs"] }
+libc = "0.2"
+sys-locale = "0.3"
+chacha20poly1305 = "0.10"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+ksni = {version="0.3", default-features=false, features=["blocking","async-io"]}
+keyring = {version="3.6", features=["async-secret-service","crypto-rust","async-io"]}
+
+[target.'cfg(target_os = "macos")'.dependencies]
+arboard = { version = "3", default-features = false }
+keyring = {version="3.6", features=["apple-native"]}
 
 [profile.dev]
 debug = 0

@@ -1,10 +1,11 @@
 use crate::i18n as lang;
+#[cfg(windows)]
+use crate::smb::Mapping;
 use crate::{
     model::{self, Profile},
     projection::Mount,
     remote,
     share::Share,
-    smb::Mapping,
 };
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -25,17 +26,20 @@ pub fn test(p: &Profile) -> Result<()> {
         ensure!(Path::new(&p.path).is_dir(), lang::folder_missing());
         std::fs::read_dir(&p.path)?;
         TcpListener::bind((p.host.as_str(), p.port)).context(lang::port_busy())?;
-    } else if p.native_smb() {
-        ensure!(!model::drive_used(&p.drive), lang::drive_busy());
-        Mapping::start(p)?.stop()?;
-    } else {
-        remote::connect(p)?.list("").context(lang::read_remote())?;
+        return Ok(());
     }
+    #[cfg(windows)]
+    if p.native_smb() {
+        ensure!(!model::drive_used(&p.drive), lang::drive_busy());
+        return Mapping::start(p)?.stop();
+    }
+    remote::connect(p)?.list("").context(lang::read_remote())?;
     Ok(())
 }
 pub struct Session(Backend);
 enum Backend {
     Share(Share),
+    #[cfg(windows)]
     Smb(Mapping),
     Mount(Box<Mount>),
 }
@@ -50,6 +54,7 @@ impl Session {
             return Ok(Self(Backend::Share(Share::start(p, auth(p))?)));
         }
         ensure!(!model::drive_used(&p.drive), lang::drive_taken());
+        #[cfg(windows)]
         if p.native_smb() {
             return Ok(Self(Backend::Smb(Mapping::start(p)?)));
         }
@@ -65,6 +70,7 @@ impl Session {
         match &mut self.0 {
             Backend::Mount(m) => m.exited(),
             Backend::Share(s) => Ok(s.exited()),
+            #[cfg(windows)]
             Backend::Smb(s) => s.exited(),
         }
     }
@@ -75,6 +81,7 @@ impl Session {
                 s.stop();
                 Ok(())
             }
+            #[cfg(windows)]
             Backend::Smb(s) => s.stop(),
         }
     }

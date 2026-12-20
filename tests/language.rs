@@ -7,6 +7,8 @@ use rlink::{
 // cannot affect any concurrently running mount tests.
 #[test]
 fn change_language_and_reload_without_rewriting_connections() -> anyhow::Result<()> {
+    #[cfg(unix)]
+    keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
     let dir = tempfile::tempdir()?;
     let mut p = Profile::new(Kind::Dav, &[]);
     p.name = "相册 & Photos".into();

@@ -106,17 +106,15 @@ impl Workspace {
                         self.edit(p.clone());
                         self.show = true
                     }
-                    Action::Copy(_) if running && p.share() => {
-                        match clipboard_win::set_clipboard_string(&p.address()) {
-                            Ok(()) => self.notify(false, lang::copied().into()),
-                            Err(_) => self.notify(true, lang::clipboard_error().into()),
-                        }
-                    }
+                    Action::Copy(_) if running && p.share() => match desktop::copy(&p.address()) {
+                        Ok(()) => self.notify(false, lang::copied().into()),
+                        Err(_) => self.notify(true, lang::clipboard_error().into()),
+                    },
                     Action::Open(_) if running => {
                         let path = if p.share() {
                             p.path.clone()
                         } else {
-                            format!("{}\\", p.drive)
+                            p.mount_path()
                         };
                         self.open(&path)
                     }
@@ -159,7 +157,7 @@ impl Workspace {
         }
     }
     pub(super) fn open(&mut self, path: &str) {
-        if let Err(e) = std::process::Command::new("explorer.exe").arg(path).spawn() {
+        if let Err(e) = desktop::open_folder(path) {
             self.notify(true, e.to_string())
         }
     }

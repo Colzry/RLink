@@ -261,6 +261,13 @@ impl Workspace {
         for other in next.iter().filter(|q| q.id != p.id) {
             ensure!(p.name != other.name, lang::name_taken());
             if !p.share() && !other.share() {
+                #[cfg(unix)]
+                ensure!(
+                    !std::path::Path::new(&p.drive).starts_with(&other.drive)
+                        && !std::path::Path::new(&other.drive).starts_with(&p.drive),
+                    lang::drive_assigned()
+                );
+                #[cfg(windows)]
                 ensure!(p.drive != other.drive, lang::drive_assigned())
             }
             if p.share() && other.share() {
@@ -333,7 +340,7 @@ impl Workspace {
                     Ok(()) => {
                         this.notify(false, lang::success(name, verb()));
                         if !stop && !this.profile(id).share() {
-                            this.open(&format!("{}\\", this.profile(id).drive));
+                            this.open(&this.profile(id).mount_path());
                         }
                     }
                     Err(e) => {

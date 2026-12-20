@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/logo.png" width="72" alt="RLink">
   <h1>RLink</h1>
-  <p>Mount remote folders as Windows drives and share local folders over WebDAV.</p>
+  <p>Mount remote folders as local drives or directories and share local folders over WebDAV.</p>
   <p>
     <a href="https://github.com/Colzry/RLink">GitHub</a> ·
     <a href="https://github.com/Colzry/RLink/releases">Releases</a> ·
@@ -9,18 +9,18 @@
     <a href="#build-from-source">Build from source</a> ·
     <a href="README.md">简体中文</a>
   </p>
-  <p>Windows 10 / 11 x64 · Rust · <a href="https://github.com/DEEIX-AI/cpui">CPUI</a> · <a href="LICENSE">MIT</a></p>
+  <p>Windows 10 / 11 x64 · Linux · macOS (experimental) · Rust · <a href="https://github.com/DEEIX-AI/cpui">CPUI</a> · <a href="LICENSE">MIT</a></p>
 </div>
 
-Open a video from your NAS in your usual player, browse a WebDAV library in File Explorer, or let another device read a folder on your PC. RLink keeps these connections in one window and in the Windows system tray.
+Open a video from your NAS in your usual player, browse a WebDAV library in File Explorer, or let another device read a folder on your PC. RLink keeps these connections in one window and in the system tray.
 
 [![All connections with saved WebDAV, SMB and local sharing profiles](docs/images/connections-en.png)](docs/images/connections-en.png)
 
-Select **Mount** beside **Studio Library** to open it as `Z:\`. **Share** beside **Project Exports** starts a WebDAV server for that folder.
+In this Windows example, select **Mount** beside **Studio Library** to open it as `Z:\`. **Share** beside **Project Exports** starts a WebDAV server for that folder.
 
 ## Features
 
-- **Windows drives.** Assign a drive letter to WebDAV, SMB, FTP or explicit FTPS. File Explorer opens the drive when it connects.
+- **Remote mounts.** Connect WebDAV, SMB, FTP or explicit FTPS to a Windows drive letter or an empty directory on Linux and macOS. Your file manager opens the mount automatically.
 - **On-demand reads.** WebDAV, the built-in SMB client and FTP/FTPS servers with restart support can fetch just the part of a video your player requests.
 - **Local sharing.** Choose a folder, listening address, port and credentials. Shares start in read-only mode by default.
 - **Background connections.** Manage drives and shares from the tray. Choose which ones to restore when you sign in.
@@ -28,7 +28,7 @@ Select **Mount** beside **Studio Library** to open it as `Z:\`. **Share** beside
 
 ## Quick start
 
-### Install
+### Windows installation
 
 For Windows 10 22H2 and Windows 11 x64, download a package from [GitHub Releases](https://github.com/Colzry/RLink/releases/latest) or [build from source](#build-from-source).
 
@@ -44,21 +44,32 @@ RLink uses Windows drive mapping and Cloud Files, with no additional mount drive
 
 **Uninstalling RLink**  Wait for transfers to finish, then right-click the tray icon and choose **Quit RLink**. Run `Uninstall.exe` in the installation folder and confirm removal, or uninstall RLink from Apps in Windows Settings. Your saved connections are kept. For the portable edition, quit RLink and delete `RLink.exe`.
 
-**Language** follows the Windows display language for your account. Chinese locales default to Simplified Chinese, all others to English. Choose **Settings → Language** to override this for both the window and tray menu.
+### Linux and macOS
 
-### Mount a drive
+The v0.1.0 downloads on GitHub are Windows packages. [Build from source](#build-from-source) for Linux or macOS. RLink uses its own protocol clients on these platforms. No platform requires rclone.
 
-1. Choose a protocol under **Quick add**, name your connection and pick a free drive letter.
+| Platform | Requirements | Verification |
+| --- | --- | --- |
+| Linux | A graphical desktop, FUSE 3, access to `/dev/fuse`, `xdg-open`, a Secret Service keyring and fonts. Tray integration requires a StatusNotifierItem host. | Tested mounting, seeking and writing with all three protocols, WebDAV sharing and offscreen rendering on an x86_64 Linux VM. |
+| macOS 13+ | Install and enable [macFUSE](https://macfuse.github.io/). Allow RLink to use Keychain when saving connections. | Compile checks passed for Apple silicon and Intel. Native testing is pending. |
+
+Keep the suggested directory (such as `~/RLink/Mount-1`) or choose an empty folder. Enter an absolute path when typing it manually. Avoid nested mounts. RLink removes only empty mount points it created when unmounting. Linux desktops without a tray use the quit flow when closing the window. Start at sign-in uses XDG Autostart on Linux and a LaunchAgent on macOS.
+
+**Language** follows your system display language. Chinese locales default to Simplified Chinese, all others to English. Choose **Settings → Language** to override this for both the window and tray menu.
+
+### Mount a remote folder
+
+1. Choose a protocol under **Quick add**, name your connection and pick a free drive letter or an empty folder.
 2. Enter the server details below. Enable **Read only** if you only need to browse or play media.
-3. Select **Test connection**, then **Save and mount**. File Explorer opens the drive automatically.
+3. Select **Test connection**, then **Save and mount**. Your file manager opens the mount automatically.
 
 | Protocol | Example | Connection details |
 | --- | --- | --- |
 | WebDAV | `https://cloud.example.org/dav/` | Use the final URL. A separate port overrides the URL port. Leave it blank to use the URL or the HTTP/HTTPS default. |
-| SMB | Server `nas.example.org`, share `Public/Photos` | Leave the share and subfolder blank to list disk shares under the drive. If the server disables enumeration, specify a share. Writable connections to a named share on port 445 use Windows mapping by default. |
+| SMB | Server `nas.example.org`, share `Public/Photos` | Leave the share and subfolder blank to list disk shares at the mount root. If the server disables enumeration, specify a share. On Windows, writable connections to a named share on port 445 use Windows mapping by default. |
 | FTP / FTPS | Server `ftp.example.org`, folder `/media` | Leave the folder blank for the login directory. Enable **Explicit FTPS** if available. Plain FTP sends credentials and data unencrypted. |
 
-Seeking needs HTTP Range on WebDAV or REST on FTP/FTPS. FTP servers without restart support require a full file download on first access. Player buffering and Explorer thumbnails can also trigger reads. Cached ranges are cleared on normal unmount.
+Seeking needs HTTP Range on WebDAV or REST on FTP/FTPS. FTP servers without restart support require a full file download on first access. Player buffering and Explorer thumbnails can also trigger reads. On Windows, cached ranges are cleared on normal unmount.
 
 ### Share a folder over WebDAV
 
@@ -73,7 +84,7 @@ The built-in server uses unencrypted HTTP. Use it only on a trusted network and 
 
 ## Keep connections running
 
-Closing the window leaves drives and shares running in the system tray. Click the tray icon to reopen RLink or right-click to manage connections. **Quit RLink** unmounts drives before stopping shares.
+When a tray is available, closing the window keeps mounts and shares active. Click the tray icon to reopen RLink or right-click to manage connections. **Quit RLink** unmounts drives before stopping shares.
 
 **Start at sign-in** is off by default. Turn it on in Settings to launch RLink in the tray when you sign in. Enable **Start with RLink** separately on each connection you want to restore. RLink starts local shares first.
 
@@ -87,12 +98,39 @@ When a newer stable version is available, RLink shows it in the window and tray 
 
 ## Files, cache and recovery
 
+Linux stores data in `$XDG_DATA_HOME/rlink` or `~/.local/share/rlink`. macOS uses `~/Library/Application Support/RLink`. A key stored in the system keyring or Keychain encrypts connection settings. Edits use unencrypted staging files under `mounts/` and upload on sync or close. Reported free space reflects the staging disk. The server may have a separate quota. After upload failures, reconnect and retry unmounting. Check for unsent files before clearing this directory. Renaming over an existing file is unsupported, so some editors may require Save As.
+
+**Windows**
+
 - Windows DPAPI protects saved connections in `%LOCALAPPDATA%\RLink\profiles.dat`. The interface preference lives in `language.txt`. Cached content under `mounts\` is stored as ordinary local files.
 - For WebDAV, FTP and built-in SMB mounts, close editors before unmounting. If an upload fails, the drive stays mounted. Check **Activity log**, resolve the error and try again. After an unexpected shutdown, check the cache for unsent files before deleting anything.
 - Remount a cached drive to see changes made on another device. Avoid concurrent edits to the same file. Windows filename restrictions apply.
 - For SMB account conflicts, use the same account as the existing Windows connection or enable **Compatibility mode**. Read-only SMB mounts and custom ports also use the built-in client.
 
 ## Build from source
+
+### Linux
+
+Install stable Rust. On a Debian or Ubuntu desktop, install the dependencies below and make sure Secret Service is running in your session. Extract `dist/RLink-*-linux-*.tar.gz` and run `./rlink` as your regular user.
+
+```sh
+sudo apt install build-essential pkg-config libssl-dev fuse3 xdg-utils xdg-desktop-portal gnome-keyring fonts-dejavu-core fonts-noto-cjk
+sh scripts/package-linux.sh
+```
+
+### macOS
+
+Install the Xcode command line tools, stable Rust, pkg-config and macFUSE. The script creates `dist/RLink-*-macos-*.dmg` for your build architecture. By default the app is ad hoc signed and has no Apple notarization. Drag RLink into Applications before enabling start at sign-in.
+
+```sh
+export PKG_CONFIG_PATH="/usr/local/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+pkg-config --modversion fuse
+sh scripts/package-macos.sh
+```
+
+On both platforms use `cargo run --locked --release --bin rlink` to launch and `cargo test --locked --release` to run the regular tests. With Go, Node.js, npm and mount permissions, run `sh scripts/test-mounts.sh` to test real WebDAV, SMB and FTP mounts using temporary directories and loopback servers.
+
+### Windows
 
 RLink is written in Rust with CPUI. On Windows x64, install the stable Rust MSVC toolchain, Visual Studio C++ Build Tools and the Windows SDK. Run these commands from the repository root in PowerShell.
 
@@ -157,6 +195,7 @@ Thank you to the people who build and maintain these projects. [CPUI](https://gi
 | Used for | Projects |
 | --- | --- |
 | Desktop interface | [CPUI](https://github.com/DEEIX-AI/cpui), [Lucide](https://lucide.dev), [rfd](https://github.com/PolyMeilex/rfd), [clipboard-win](https://github.com/DoumanAsh/clipboard-win) |
+| Linux and macOS integration | [fuser](https://github.com/cberner/fuser), [macFUSE](https://macfuse.github.io/), [ksni](https://github.com/iovxw/ksni), [arboard](https://github.com/1Password/arboard), [keyring](https://crates.io/crates/keyring), [RustCrypto](https://github.com/RustCrypto/AEADs), [rustix](https://github.com/bytecodealliance/rustix), [sys-locale](https://crates.io/crates/sys-locale) |
 | Drive mapping and Cloud Files | [windows-rs](https://github.com/microsoft/windows-rs), [windows-sys](https://github.com/microsoft/windows-rs), [cloud-filter](https://github.com/ho-229/cloud-filter-rs) |
 | WebDAV and HTTP | [dav-server](https://github.com/messense/dav-server-rs), [ureq](https://github.com/algesten/ureq), [quick-xml](https://github.com/tafia/quick-xml), [hyper](https://github.com/hyperium/hyper), [hyper-util](https://github.com/hyperium/hyper-util) |
 | SMB, FTP and FTPS | [smb-rs](https://github.com/afiffon/smb-rs), [SuppaFTP](https://github.com/veeso/suppaftp) |

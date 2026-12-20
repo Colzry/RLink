@@ -14,7 +14,6 @@ use std::{
     convert::Infallible,
     fs,
     net::TcpListener,
-    os::windows::fs::MetadataExt,
     path::{Component, Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -27,6 +26,16 @@ struct Service {
     root: PathBuf,
     auth: String,
     readonly: bool,
+}
+
+#[cfg(windows)]
+fn link(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    meta.file_attributes() & 0x400 != 0
+}
+#[cfg(unix)]
+fn link(meta: &fs::Metadata) -> bool {
+    meta.is_symlink() || !(meta.is_file() || meta.is_dir())
 }
 
 fn safe_path(root: &Path, uri: &Uri, recursive: bool) -> bool {
@@ -64,7 +73,7 @@ fn safe_path(root: &Path, uri: &Uri, recursive: bool) -> bool {
         }
         current.push(name.as_ref());
         match fs::symlink_metadata(&current) {
-            Ok(meta) if meta.file_attributes() & 0x400 != 0 => return false,
+            Ok(meta) if link(&meta) => return false,
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return false,
             _ => {}
         }
@@ -89,7 +98,7 @@ fn safe_path(root: &Path, uri: &Uri, recursive: bool) -> bool {
             let Ok(meta) = item.metadata() else {
                 return false;
             };
-            if meta.file_attributes() & 0x400 != 0 {
+            if link(&meta) {
                 return false;
             }
             if meta.is_dir() {

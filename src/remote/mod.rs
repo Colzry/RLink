@@ -70,6 +70,7 @@ pub fn connect(p: &Profile) -> Result<Arc<dyn Remote>> {
 }
 
 // Only single, unambiguous Windows file names may enter the projection.
+#[cfg(windows)]
 pub fn validate_name(name: &str) -> Result<()> {
     let stem = name
         .split('.')
@@ -91,6 +92,17 @@ pub fn validate_name(name: &str) -> Result<()> {
                 && stem.as_bytes()[3].is_ascii_digit())
             && name.encode_utf16().count() <= 255,
         lang::unsupported_name()
+    );
+    Ok(())
+}
+#[cfg(unix)]
+pub fn validate_name(name: &str) -> Result<()> {
+    ensure!(
+        !matches!(name, "" | "." | "..")
+            && name.len() <= 255
+            && !name.contains(['/', '\\'])
+            && !name.chars().any(char::is_control),
+        lang::invalid_path()
     );
     Ok(())
 }

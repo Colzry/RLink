@@ -11,7 +11,7 @@ try {
     New-Item -ItemType Directory -Path dist,target/package -Force | Out-Null
     cargo rustc --locked --release --bin rlink -- -C target-feature=+crt-static
     if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
-    cargo rustc --locked --release --bin uninstall -- -C target-feature=+crt-static
+    cargo rustc --locked --release --features windows-installer --bin uninstall -- -C target-feature=+crt-static
     if ($LASTEXITCODE) { throw 'Uninstaller build failed' }
     Copy-Item -LiteralPath target/release/uninstall.exe -Destination target/package/Uninstall.exe -Force
     # Use -PortableDirectory dist/portable when the previous EXE is running.
@@ -56,7 +56,7 @@ try {
     $previousMsi = $env:RLINK_SETUP_MSI
     try {
         $env:RLINK_SETUP_MSI = (Resolve-Path -LiteralPath $msi).Path
-        cargo rustc --locked --release --bin setup -- --cfg embedded_msi -C target-feature=+crt-static
+        cargo rustc --locked --release --features windows-installer --bin setup -- --cfg embedded_msi -C target-feature=+crt-static
         if ($LASTEXITCODE) { throw 'EXE build failed' }
         Copy-Item -LiteralPath target/release/setup.exe -Destination $exe -Force
     } finally {
