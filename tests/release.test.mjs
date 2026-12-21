@@ -14,7 +14,8 @@ function setup(t, fail) {
     mkdirSync(path);
     const lines = names.map(name => {
       writeFileSync(join(path, name), name);
-      return createHash('sha256').update(name).digest('hex') + '  ' + name;
+      const marker = platform === 'Windows-x64' ? ' *' : '  ';
+      return createHash('sha256').update(name).digest('hex') + marker + name;
     });
     writeFileSync(join(path, 'SHA256SUMS'), lines.join('\r\n'));
   }

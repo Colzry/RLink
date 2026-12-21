@@ -20,7 +20,8 @@ export function collect(version, root) {
     for (const name of names) {
       const data = readFileSync(dir + name);
       const hash = createHash('sha256').update(data).digest('hex');
-      if (!data.length || !sums.some(line => line.slice(0, 64) === hash && line.slice(64).trim() === name))
+      // GNU checksum files mark text with a space and binary files with '*'.
+      if (!data.length || !(sums.includes(hash + '  ' + name) || sums.includes(hash + ' *' + name)))
         throw Error('Invalid checksum for ' + name);
       files.push({ name, data, digest: 'sha256:' + hash });
     }
