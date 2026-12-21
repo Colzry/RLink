@@ -111,10 +111,10 @@ Linux 默认数据目录为 `~/.local/share/rlink`，也支持 `$XDG_DATA_HOME/r
 
 ### Linux
 
-使用稳定版 Rust。在 Debian / Ubuntu 桌面上可用以下命令安装依赖并打包。登录后确保 Secret Service 可用。解压 `dist/RLink-*-linux-*.tar.gz` 后，以普通用户身份运行 `./rlink`。
+使用稳定版 Rust。在 Debian / Ubuntu 桌面上可用以下命令安装依赖并打包。登录后确保 Secret Service 可用。脚本在 `dist/` 生成 x86_64 的 DEB、RPM 和 AppImage。Debian 和 Ubuntu 使用 DEB，Fedora 使用 RPM。AppImage 免安装，首次使用可执行 `chmod +x dist/*.AppImage`，再以普通用户身份运行。
 
 ```sh
-sudo apt install build-essential pkg-config libssl-dev fuse3 xdg-utils xdg-desktop-portal gnome-keyring fonts-dejavu-core fonts-noto-cjk
+sudo apt install build-essential pkg-config libssl-dev fuse3 xdg-utils xdg-desktop-portal gnome-keyring fonts-dejavu-core fonts-noto-cjk rpm cpio squashfs-tools desktop-file-utils curl
 sh scripts/package-linux.sh
 ```
 

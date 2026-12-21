@@ -82,6 +82,18 @@ fn startup(exe: &str) -> Result<(PathBuf, String)> {
 }
 fn startup_file() -> Result<(PathBuf, String)> {
     let path = env::current_exe()?;
+    // An AppImage's internal mount point changes every time it runs.
+    #[cfg(target_os = "linux")]
+    let path = match (env::var_os("APPIMAGE"), env::var_os("APPDIR")) {
+        (Some(image), Some(dir))
+            if Path::new(&image).is_absolute()
+                && Path::new(&image).is_file()
+                && Path::new(&dir).join("usr/bin/rlink") == path =>
+        {
+            PathBuf::from(image)
+        }
+        _ => path,
+    };
     let exe = path.to_str().context(lang::path_encoding())?;
     ensure!(!exe.chars().any(char::is_control), lang::path_encoding());
     startup(exe)

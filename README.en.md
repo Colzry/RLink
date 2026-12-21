@@ -111,10 +111,10 @@ Linux stores data in `$XDG_DATA_HOME/rlink` or `~/.local/share/rlink`. macOS use
 
 ### Linux
 
-Install stable Rust. On a Debian or Ubuntu desktop, install the dependencies below and make sure Secret Service is running in your session. Extract `dist/RLink-*-linux-*.tar.gz` and run `./rlink` as your regular user.
+Install stable Rust. On a Debian or Ubuntu desktop, install the dependencies below and make sure Secret Service is running in your session. The script creates x86_64 DEB, RPM and AppImage packages in `dist/`. Use DEB on Debian or Ubuntu and RPM on Fedora. For portable use, run `chmod +x dist/*.AppImage` and launch the AppImage as a regular user.
 
 ```sh
-sudo apt install build-essential pkg-config libssl-dev fuse3 xdg-utils xdg-desktop-portal gnome-keyring fonts-dejavu-core fonts-noto-cjk
+sudo apt install build-essential pkg-config libssl-dev fuse3 xdg-utils xdg-desktop-portal gnome-keyring fonts-dejavu-core fonts-noto-cjk rpm cpio squashfs-tools desktop-file-utils curl
 sh scripts/package-linux.sh
 ```
 

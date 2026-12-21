@@ -70,16 +70,34 @@ jobs:
         run: |
           trap 'echo "::error::Linux packaging failed on line $LINENO ($BASH_COMMAND)"' ERR
           sudo apt-get update
-          sudo apt-get install -y libssl-dev pkg-config fonts-dejavu-core fuse3
+          sudo apt-get install -y libssl-dev pkg-config fonts-dejavu-core fuse3 rpm cpio squashfs-tools desktop-file-utils
           cargo test --locked --release
-          sh scripts/package-linux.sh
-          sh scripts/package-deb.sh
-          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP"
-          dpkg-deb -x dist/*.deb "$RUNNER_TEMP/unpacked"
-          test -x "$RUNNER_TEMP/unpacked/usr/bin/rlink"
-          cmp "$RUNNER_TEMP"/RLink-*/rlink "$RUNNER_TEMP/unpacked/usr/bin/rlink"
-          ldd "$RUNNER_TEMP/unpacked/usr/bin/rlink" | tee "$RUNNER_TEMP/libs"
-          if grep 'not found' "$RUNNER_TEMP/libs"; then exit 1; fi
+          set -o pipefail
+          sh scripts/package-linux.sh 2>&1 | tee "$RUNNER_TEMP/linux.log" || {
+            tail -n 10 "$RUNNER_TEMP/linux.log" | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          }
+      - name: Verify DEB, RPM and AppImage
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          trap 'echo "::error::Package verification failed on line $LINENO ($BASH_COMMAND)"' ERR
+          version=$(awk -F '"' '/^version = / {print $2; exit}' Cargo.toml)
+          test "$(dpkg-deb -f dist/*.deb Version)" = "$version"
+          test "$(rpm -qp --queryformat '%{VERSION}' dist/*.rpm)" = "$version"
+          rpm -K dist/*.rpm
+          dpkg-deb -x dist/*.deb "$RUNNER_TEMP/deb"
+          mkdir "$RUNNER_TEMP/rpm"
+          rpm2cpio dist/*.rpm | (cd "$RUNNER_TEMP/rpm" && cpio -idm)
+          image=$(realpath dist/*.AppImage)
+          (cd "$RUNNER_TEMP" && "$image" --appimage-extract)
+          for root in deb rpm squashfs-root; do
+            exe="$RUNNER_TEMP/$root/usr/bin/rlink"
+            cmp target/release/rlink "$exe"
+            test "$("$exe" --version)" = "RLink $version"
+            desktop-file-validate "$RUNNER_TEMP/$root/usr/share/applications/rlink.desktop"
+          done
+          test "$(APPIMAGE_EXTRACT_AND_RUN=1 "$image" --version)" = "RLink $version"
       - name: Build and verify macOS disk image
         if: runner.os == 'macOS'
         env:

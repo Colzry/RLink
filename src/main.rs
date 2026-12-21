@@ -57,6 +57,14 @@ fn theme() -> Theme {
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--version")
+    {
+        println!("RLink {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     if let Err(e) = run() {
         rfd::MessageDialog::new()
             .set_title("RLink")
