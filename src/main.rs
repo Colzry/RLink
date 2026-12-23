@@ -5,7 +5,7 @@ mod ui;
 mod updates;
 
 use anyhow::{Context as _, Result};
-use cpui::{Bitmap, Color, Options, Theme};
+use cpui::{Color, Theme};
 
 fn run() -> Result<()> {
     let dir = model::data_dir()?;
@@ -28,19 +28,12 @@ fn run() -> Result<()> {
         Err(e) => return Err(e).context(lang::lock_failed()),
     }
     let profiles = model::load(&dir).context(lang::profiles_error())?;
-    let options = Options::new("RLink")
-        .size(1080, 720)
-        .centered()
-        .min_size(900, 600)
-        .theme(theme())
-        .icon(Bitmap::from_png(include_bytes!(concat!(
-            env!("OUT_DIR"),
-            "/icon.png"
-        )))?)
+    let workspace = ui::Workspace::new(profiles, dir, restore)?;
+    let options = workspace
+        .window_options()
         .visible(!background)
         .focused(!background);
-    cpui::run(options, ui::Workspace::new(profiles, dir, restore)?)
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    cpui::run(options, workspace).map_err(|e| anyhow::anyhow!("{e}"))?;
     drop(lock);
     Ok(())
 }

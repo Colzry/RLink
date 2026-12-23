@@ -7,7 +7,7 @@ mod views;
 use crate::desktop::{self, Action, Tray};
 use crate::updates;
 use anyhow::{Result, ensure};
-use cpui::{App, AppControl, Bitmap, Color, IconName as I, Ui, Window};
+use cpui::{App, AppControl, Bitmap, Color, IconName as I, Options, Ui, Window};
 use form::Form;
 use rlink::{
     engine::{self, Session},
@@ -81,6 +81,7 @@ pub struct Workspace {
     startup_mounts: Vec<u64>,
     art: Bitmap,
     icon: Bitmap,
+    wayland_window: Option<Options>,
     show: bool,
     hide: bool,
     quit: bool,
@@ -117,6 +118,7 @@ impl Workspace {
             stopping_all: false,
             startup_mounts: vec![],
             icon: Bitmap::from_png(include_bytes!(concat!(env!("OUT_DIR"), "/icon.png")))?,
+            wayland_window: None,
             art: Bitmap::from_png(include_bytes!(concat!(env!("OUT_DIR"), "/empty.png")))?,
             show: false,
             hide: false,
@@ -124,6 +126,41 @@ impl Workspace {
             last_check: Instant::now(),
         })
     }
+    pub fn window_options(&self) -> Options {
+        Self::main_window(&self.icon)
+    }
+
+    fn main_window(icon: &Bitmap) -> Options {
+        Options::new("RLink")
+            .size(1080, 720)
+            .centered()
+            .min_size(900, 600)
+            .theme(crate::theme())
+            .icon(icon.clone())
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    fn remember_wayland_window(&mut self, size: (f32, f32), maximized: bool) {
+        let options = self
+            .wayland_window
+            .get_or_insert_with(|| Self::main_window(&self.icon));
+        options.maximized = maximized;
+        if !maximized {
+            options.size = size;
+        }
+    }
+
+    fn close_to_tray(&mut self) -> bool {
+        self.confirm = None;
+        // CPUI cannot hide a mapped Wayland window. Drop only the window;
+        // update keeps the tray and sessions alive until an explicit quit.
+        if self.wayland_window.is_some() {
+            return true;
+        }
+        self.hide = true;
+        false
+    }
+
     fn spawn<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> T + Send + 'static,
@@ -359,11 +396,10 @@ impl Workspace {
 }
 impl App for Workspace {
     fn close_requested(&mut self, _: Window) -> bool {
-        if self.tray.is_some() {
-            self.hide = true;
-            self.confirm = None
-        } else {
+        if self.tray.is_none() {
             self.request_exit()
+        } else if self.close_to_tray() {
+            return true;
         }
         if let Some(w) = &self.waker {
             w.wake()
@@ -424,14 +460,30 @@ impl App for Workspace {
             app.hide_window(Window::MAIN)
         }
         if std::mem::take(&mut self.show) {
-            app.show_window(Window::MAIN);
-            app.focus_window(Window::MAIN)
+            if let Some(options) = &self.wayland_window
+                && !app.windows().contains(&Window::MAIN)
+            {
+                app.open_window(Window::MAIN, options.clone());
+            } else {
+                app.show_window(Window::MAIN);
+                app.focus_window(Window::MAIN)
+            }
         }
         if self.quit {
             app.quit()
         }
     }
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        #[cfg(target_os = "linux")]
+        {
+            use cpui::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if matches!(
+                ui.window_handle().map(|h| h.as_raw()),
+                Ok(RawWindowHandle::Wayland(_))
+            ) {
+                self.remember_wayland_window(ui.window_size(), ui.window_maximized());
+            }
+        }
         self.render(ui);
         ui.set_toast_position(cpui::ToastPosition::TopRight);
         for (deadline, bad, text) in self.toasts.drain(..) {
@@ -447,5 +499,58 @@ impl App for Workspace {
         if self.quit {
             ui.quit()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wayland_close_and_restore_keeps_workspace() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut ws = Workspace::new(
+            vec![],
+            dir.path().to_owned(),
+            desktop::RestoreEvent::new(dir.path())?,
+        )?;
+        ws.navigate(Page::Mounts);
+        ws.search = "NAS".into();
+        ws.remember_wayland_window((1200., 780.), false);
+        for maximized in [true, false] {
+            if maximized {
+                ws.remember_wayland_window((1920., 1080.), true);
+            } else {
+                ws.remember_wayland_window((1200., 780.), false);
+            }
+            ws.confirm = Some(Confirmation::Exit);
+            assert!(ws.close_to_tray());
+            assert!(!ws.hide && !ws.quit && ws.confirm.is_none());
+            ws.action(Action::Show);
+            assert!(std::mem::take(&mut ws.show));
+            let options = ws.wayland_window.as_ref().unwrap();
+            assert!(options.visible && options.focused);
+            assert_eq!(options.maximized, maximized);
+            assert_eq!(options.size, (1200., 780.));
+            assert!(ws.page == Page::Mounts);
+            assert_eq!(ws.search, "NAS");
+        }
+        // Without a tray the normal exit path must still run.
+        assert!(!ws.close_requested(Window::MAIN));
+        assert!(ws.quit);
+        Ok(())
+    }
+
+    #[test]
+    fn hide_supported_window_without_closing_it() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut ws = Workspace::new(
+            vec![],
+            dir.path().to_owned(),
+            desktop::RestoreEvent::new(dir.path())?,
+        )?;
+        assert!(!ws.close_to_tray());
+        assert!(ws.hide && !ws.quit);
+        Ok(())
     }
 }
