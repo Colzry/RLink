@@ -3,7 +3,9 @@ use crate::i18n as lang;
 pub use crate::storage::{data_dir, drive_used};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::{fs, io::Write, net::Ipv4Addr, path::Path};
+#[cfg(not(target_os = "linux"))]
+use std::fs;
+use std::{io::Write, net::Ipv4Addr, path::Path};
 #[cfg(windows)]
 use std::{path::PathBuf, ptr::null};
 #[cfg(windows)]
@@ -310,7 +312,9 @@ fn protect(_dir: &Path, data: &mut [u8], encrypt: bool) -> Result<Vec<u8>> {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
+pub use crate::storage::profiles::{load, save, set_use_keyring, uses_keyring};
+#[cfg(target_os = "macos")]
 use crate::storage::protect;
 #[cfg(windows)]
 pub fn data_dir() -> Result<PathBuf> {
@@ -320,22 +324,34 @@ pub fn data_dir() -> Result<PathBuf> {
     Ok(dir)
 }
 
+#[cfg(not(target_os = "linux"))]
 pub fn load(dir: &Path) -> Result<Vec<Profile>> {
     let file = dir.join("profiles.dat");
     if !file.try_exists()? {
         return Ok(vec![]);
     }
-    let profiles: Vec<Profile> =
-        serde_json::from_slice(&protect(dir, &mut fs::read(file)?, false)?)?;
+    decode_profiles(&protect(dir, &mut fs::read(file)?, false)?)
+}
+
+pub(crate) fn decode_profiles(data: &[u8]) -> Result<Vec<Profile>> {
+    let profiles: Vec<Profile> = serde_json::from_slice(data)?;
     for p in &profiles {
         p.validate()?
     }
     Ok(profiles)
 }
 
+#[cfg(not(target_os = "linux"))]
 pub fn save(dir: &Path, profiles: &[Profile]) -> Result<()> {
+    persist_profiles(
+        dir,
+        &protect(dir, &mut serde_json::to_vec(profiles)?, true)?,
+    )
+}
+
+pub(crate) fn persist_profiles(dir: &Path, encrypted: &[u8]) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
-    file.write_all(&protect(dir, &mut serde_json::to_vec(profiles)?, true)?)?;
+    file.write_all(encrypted)?;
     file.as_file().sync_all()?;
     file.persist(dir.join("profiles.dat"))?;
     Ok(())

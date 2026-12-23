@@ -502,6 +502,32 @@ impl Workspace {
                     self.open(&self.dir.display().to_string())
                 }
             });
+            #[cfg(target_os = "linux")]
+            {
+                ui.separator();
+                ui.row().w_fill().items_center().gap(12).children(|ui| {
+                    let mut enabled = self.use_keyring;
+                    card_text(
+                        ui,
+                        lang::use_keyring(),
+                        if enabled {
+                            lang::keyring_help()
+                        } else {
+                            lang::local_key_help()
+                        },
+                    );
+                    if ui.switch(&mut enabled, "").changed() {
+                        match model::set_use_keyring(&self.dir, enabled) {
+                            Ok(()) => self.use_keyring = enabled,
+                            Err(e) => {
+                                self.use_keyring =
+                                    model::uses_keyring(&self.dir).unwrap_or(self.use_keyring);
+                                self.notify(true, lang::save_failed(format!("{e:#}")));
+                            }
+                        }
+                    }
+                });
+            }
         });
     }
     fn logs(&mut self, ui: &mut Ui) {

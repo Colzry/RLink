@@ -50,7 +50,7 @@ Linux 和 macOS 使用内置协议客户端，通过 FUSE 挂载远程目录。
 
 | 平台 | 运行条件 | 测试情况 |
 | --- | --- | --- |
-| Linux | 图形桌面、FUSE 3、可访问的 `/dev/fuse`、`xdg-open`、Secret Service 密钥环和字体。系统托盘需支持 StatusNotifierItem | 在 x86_64 Linux 虚拟机中验证了三种协议的挂载和读写、本地分享与离屏渲染 |
+| Linux | 图形桌面、FUSE 3、可访问的 `/dev/fuse`、`xdg-open`和字体。系统托盘需支持 StatusNotifierItem | 在 x86_64 Linux 虚拟机中验证了三种协议的挂载和读写、本地分享与离屏渲染 |
 | macOS 13+ | 安装并按提示启用 [macFUSE](https://macfuse.github.io/)，保存连接时允许 RLink 访问钥匙串 | Apple 芯片和 Intel 的 DMG 均已通过镜像、签名和架构检查，待实机验证挂载 |
 
 挂载时可保留自动生成的目录（如 `~/RLink/Mount-1`），或选择空目录。手动输入时请用绝对路径。挂载目录不能相互嵌套。正常卸载时，仅清理本次自动创建的空挂载点。Linux 桌面没有可用托盘时，关闭窗口将走退出流程。登录启动分别使用 XDG Autostart 和 LaunchAgent。
@@ -98,9 +98,11 @@ RLink 默认在每次启动时通过 [GitHub Releases](https://github.com/Colzry
 
 ## 缓存与故障处理
 
-Linux 默认数据目录为 `~/.local/share/rlink`，也支持 `$XDG_DATA_HOME/rlink`。macOS 使用 `~/Library/Application Support/RLink`。配置由系统密钥环或钥匙串中的密钥加密。编辑文件时会在 `mounts/` 下暂存未加密的内容，同步或关闭文件时上传。剩余空间按暂存盘计算，远端配额以服务器为准。上传失败时请恢复网络后重试卸载，清理暂存目录前请先检查未上传内容。重命名不会覆盖同名目标，部分编辑器的替换保存可能需要改用另存为。
+Linux 默认数据目录为 `~/.local/share/rlink`，也支持 `$XDG_DATA_HOME/rlink`。macOS 使用 `~/Library/Application Support/RLink`。macOS 使用系统钥匙串保存配置加密密钥。编辑文件时会在 `mounts/` 下暂存未加密的内容，同步或关闭文件时上传。剩余空间按暂存盘计算，远端配额以服务器为准。上传失败时请恢复网络后重试卸载，清理暂存目录前请先检查未上传内容。重命名不会覆盖同名目标，部分编辑器的替换保存可能需要改用另存为。
 
-Linux 上，测试连接只检查远端访问。「保存并挂载」还需要桌面环境的 Secret Service。首次保存时，如果系统没有默认密钥环，RLink 会请求创建名为 `RLink` 的专用密钥环。请按系统提示完成创建或解锁。删除密钥环中的加密密钥会导致已保存的连接无法读取。
+Linux 默认使用本地随机密钥加密连接配置。首次保存时，RLink 在数据目录中创建仅当前用户可读写的 `profiles.key`（权限 `0600`）。请妥善备份密钥和 `profiles.dat`，同时拿到这两个文件的程序可以解密密码。密钥丢失后无法恢复已保存的连接。
+
+如需由系统保管密钥，在「设置 → 本地数据」开启「使用系统密钥环」，需要桌面提供 Secret Service。切换成功后，RLink 会用密钥环中的密钥重新加密配置并移除本地密钥文件。旧版配置在首次启动时自动迁移到本地模式，可能需要解锁一次原密钥环。取消解锁会保留原配置。
 
 **Windows**
 
@@ -113,7 +115,7 @@ Linux 上，测试连接只检查远端访问。「保存并挂载」还需要�
 
 ### Linux
 
-使用稳定版 Rust。在 Debian / Ubuntu 桌面上可用以下命令安装依赖并打包。登录后确保 Secret Service 可用。脚本在 `dist/` 生成 x86_64 的 DEB、RPM 和 AppImage。Debian 和 Ubuntu 使用 DEB，Fedora 使用 RPM。AppImage 免安装，首次使用可执行 `chmod +x dist/*.AppImage`，再以普通用户身份运行。
+使用稳定版 Rust。在 Debian / Ubuntu 桌面上可用以下命令安装依赖并打包。仅在迁移旧配置或启用系统密钥环时需要 Secret Service。脚本在 `dist/` 生成 x86_64 的 DEB、RPM 和 AppImage。Debian 和 Ubuntu 使用 DEB，Fedora 使用 RPM。AppImage 免安装，首次使用可执行 `chmod +x dist/*.AppImage`，再以普通用户身份运行。
 
 ```sh
 sudo apt install build-essential pkg-config libssl-dev fuse3 xdg-utils xdg-desktop-portal gnome-keyring fonts-dejavu-core fonts-noto-cjk rpm cpio squashfs-tools desktop-file-utils curl

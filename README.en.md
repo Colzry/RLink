@@ -50,7 +50,7 @@ Linux and macOS use built-in protocol clients and FUSE to mount remote folders.
 
 | Platform | Requirements | Verification |
 | --- | --- | --- |
-| Linux | A graphical desktop, FUSE 3, access to `/dev/fuse`, `xdg-open`, a Secret Service keyring and fonts. Tray integration requires a StatusNotifierItem host. | Tested mounting, seeking and writing with all three protocols, WebDAV sharing and offscreen rendering on an x86_64 Linux VM. |
+| Linux | A graphical desktop, FUSE 3, access to `/dev/fuse`, `xdg-open` and fonts. Tray integration requires a StatusNotifierItem host. | Tested mounting, seeking and writing with all three protocols, WebDAV sharing and offscreen rendering on an x86_64 Linux VM. |
 | macOS 13+ | Install and enable [macFUSE](https://macfuse.github.io/). Allow RLink to use Keychain when saving connections. | Both DMGs passed image, signature and architecture checks. Mounting on a Mac is pending. |
 
 Keep the suggested directory (such as `~/RLink/Mount-1`) or choose an empty folder. Enter an absolute path when typing it manually. Avoid nested mounts. RLink removes only empty mount points it created when unmounting. Linux desktops without a tray use the quit flow when closing the window. Start at sign-in uses XDG Autostart on Linux and a LaunchAgent on macOS.
@@ -98,9 +98,11 @@ When a newer stable version is available, RLink shows it in the window and tray 
 
 ## Files, cache and recovery
 
-Linux stores data in `$XDG_DATA_HOME/rlink` or `~/.local/share/rlink`. macOS uses `~/Library/Application Support/RLink`. A key stored in the system keyring or Keychain encrypts connection settings. Edits use unencrypted staging files under `mounts/` and upload on sync or close. Reported free space reflects the staging disk. The server may have a separate quota. After upload failures, reconnect and retry unmounting. Check for unsent files before clearing this directory. Renaming over an existing file is unsupported, so some editors may require Save As.
+Linux stores data in `$XDG_DATA_HOME/rlink` or `~/.local/share/rlink`. macOS uses `~/Library/Application Support/RLink`. On macOS, Keychain stores the encryption key for connection settings. Edits use unencrypted staging files under `mounts/` and upload on sync or close. Reported free space reflects the staging disk. The server may have a separate quota. After upload failures, reconnect and retry unmounting. Check for unsent files before clearing this directory. Renaming over an existing file is unsupported, so some editors may require Save As.
 
-On Linux, testing a connection checks remote access. Saving and mounting also requires a desktop Secret Service provider. If there is no default keyring on the first save, RLink asks the provider to create a dedicated keyring named `RLink`. Follow any prompts to create or unlock it. Deleting the encryption key makes saved connections unreadable.
+Linux encrypts connection settings with a random local key by default. The first save creates `profiles.key` in the data folder with owner-only permissions (`0600`). Back up the key and `profiles.dat` securely. Any program that can read both files can decrypt the passwords. Losing the key makes saved connections unreadable.
+
+To store the key in a desktop Secret Service provider, enable **Use system keyring** under **Settings → Local data**. RLink re-encrypts the settings with the keyring key before removing the local key. On first launch after upgrading, RLink migrates legacy settings to local storage. You may need to unlock the old keyring once. Cancelling the prompt preserves the original settings.
 
 **Windows**
 
@@ -113,7 +115,7 @@ On Linux, testing a connection checks remote access. Saving and mounting also re
 
 ### Linux
 
-Install stable Rust. On a Debian or Ubuntu desktop, install the dependencies below and make sure Secret Service is running in your session. The script creates x86_64 DEB, RPM and AppImage packages in `dist/`. Use DEB on Debian or Ubuntu and RPM on Fedora. For portable use, run `chmod +x dist/*.AppImage` and launch the AppImage as a regular user.
+Install stable Rust. On a Debian or Ubuntu desktop, install the dependencies below. Secret Service is only required for legacy migration or optional keyring storage. The script creates x86_64 DEB, RPM and AppImage packages in `dist/`. Use DEB on Debian or Ubuntu and RPM on Fedora. For portable use, run `chmod +x dist/*.AppImage` and launch the AppImage as a regular user.
 
 ```sh
 sudo apt install build-essential pkg-config libssl-dev fuse3 xdg-utils xdg-desktop-portal gnome-keyring fonts-dejavu-core fonts-noto-cjk rpm cpio squashfs-tools desktop-file-utils curl

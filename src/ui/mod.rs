@@ -65,6 +65,8 @@ pub struct Workspace {
     rx: mpsc::Receiver<Update>,
     dir: PathBuf,
     autostart: bool,
+    #[cfg(target_os = "linux")]
+    use_keyring: bool,
     updates: updates::Checks,
     confirm: Option<Confirmation>,
     profiles: Vec<Profile>,
@@ -102,6 +104,8 @@ impl Workspace {
             tx,
             rx,
             updates: updates::Checks::load(&dir),
+            #[cfg(target_os = "linux")]
+            use_keyring: model::uses_keyring(&dir)?,
             dir,
             autostart: desktop::autostart().unwrap_or(false),
             confirm: None,

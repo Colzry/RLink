@@ -108,6 +108,7 @@ macro_rules! formatted {
 #[cfg(unix)]
 messages! {
     vault_error => "Unlock your system keyring to read or save connections.", "请解锁系统钥匙串后读取或保存连接。";
+    cipher_error => "Invalid encryption key or damaged connection settings.", "加密密钥不匹配或连接配置已损坏。";
     close_files => "Close open files before unmounting.", "卸载前请先关闭已打开的文件。";
     mount_hint => "Choose an empty folder", "选择一个空目录";
     smb_unix => "Uses the built-in SMB client and reads files on demand.", "使用内置 SMB 客户端，按需读取文件。";
@@ -189,8 +190,18 @@ messages! {
     local_data => "Local data", "本地数据";
     #[cfg(windows)]
     data_help => "Windows encrypts settings for your account. Wait for uploads to finish before unmounting.", "连接配置由 Windows 当前账户加密保存。请在文件上传完成后再卸载。";
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
     data_help => "Connection settings are encrypted with a key from your system keyring.", "使用系统钥匙串中的密钥加密连接配置。卸载前请等待上传完成。";
+    #[cfg(target_os = "linux")]
+    data_help => "Connection settings are encrypted. Wait for uploads before unmounting.", "连接配置已加密。卸载前请等待上传完成。";
+    #[cfg(target_os = "linux")]
+    use_keyring => "Use system keyring", "使用系统密钥环";
+    #[cfg(target_os = "linux")]
+    keyring_help => "The desktop may ask you to unlock the keyring.", "密钥由系统密钥环保管，读取连接时可能需要解锁。";
+    #[cfg(target_os = "linux")]
+    local_key_help => "The key is stored next to the settings. Keep both files private.", "密钥与配置保存在同一目录。能读取这两个文件的程序也能解密密码。";
+    #[cfg(target_os = "linux")]
+    local_key_error => "Check profiles.key, its owner and permissions (0600).", "请检查 profiles.key 是否存在、归当前用户所有且权限为 0600。";
     open_data => "Open data folder", "打开数据目录";
     logs => "Activity log", "运行日志";
     clear => "Clear", "清空";

@@ -69,8 +69,11 @@ pub fn free_folder(others: &[Profile]) -> String {
         .unwrap_or_default()
 }
 
-// Store only the random encryption key in the OS vault. Never fall back to
-// writing passwords to disk when the desktop keyring is locked or missing.
+#[cfg(target_os = "linux")]
+#[path = "profiles.rs"]
+pub(crate) mod profiles;
+
+#[cfg(target_os = "macos")]
 pub fn protect(dir: &Path, data: &mut [u8], encrypt: bool) -> Result<Vec<u8>> {
     let create = encrypt && !dir.join("profiles.dat").try_exists()?;
     let key = profile_key(create).context(lang::vault_error())?;
@@ -126,21 +129,21 @@ fn create_key(vault: &keyring::Entry) -> Result<Vec<u8>> {
 }
 
 fn crypt(data: &[u8], key: &[u8], encrypt: bool) -> Result<Vec<u8>> {
-    let cipher =
-        XChaCha20Poly1305::new_from_slice(key).map_err(|_| anyhow::anyhow!(lang::vault_error()))?;
+    let cipher = XChaCha20Poly1305::new_from_slice(key)
+        .map_err(|_| anyhow::anyhow!(lang::cipher_error()))?;
     if encrypt {
         let mut nonce = [0u8; 24];
         getrandom::fill(&mut nonce)?;
         let ciphertext = cipher
             .encrypt(XNonce::from_slice(&nonce), data)
-            .map_err(|_| anyhow::anyhow!(lang::vault_error()))?;
+            .map_err(|_| anyhow::anyhow!(lang::cipher_error()))?;
         Ok([nonce.as_slice(), &ciphertext].concat())
     } else {
-        ensure!(data.len() >= 40, lang::vault_error());
+        ensure!(data.len() >= 40, lang::cipher_error());
         let (nonce, body) = data.split_at(24);
         cipher
             .decrypt(XNonce::from_slice(nonce), body)
-            .map_err(|_| anyhow::anyhow!(lang::vault_error()))
+            .map_err(|_| anyhow::anyhow!(lang::cipher_error()))
     }
 }
 
