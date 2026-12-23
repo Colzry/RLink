@@ -72,18 +72,57 @@ pub fn free_folder(others: &[Profile]) -> String {
 // Store only the random encryption key in the OS vault. Never fall back to
 // writing passwords to disk when the desktop keyring is locked or missing.
 pub fn protect(dir: &Path, data: &mut [u8], encrypt: bool) -> Result<Vec<u8>> {
-    let vault = keyring::Entry::new("io.github.Colzry.RLink", "profiles")?;
-    let key = match vault.get_secret() {
-        Ok(key) => key,
-        Err(keyring::Error::NoEntry) if encrypt && !dir.join("profiles.dat").try_exists()? => {
-            let mut key = vec![0; 32];
-            getrandom::fill(&mut key)?;
-            vault.set_secret(&key).context(lang::vault_error())?;
-            key
-        }
-        Err(e) => return Err(e).context(lang::vault_error()),
-    };
+    let create = encrypt && !dir.join("profiles.dat").try_exists()?;
+    let key = profile_key(create).context(lang::vault_error())?;
     crypt(data, &key, encrypt)
+}
+
+fn profile_key(create: bool) -> Result<Vec<u8>> {
+    const SERVICE: &str = "io.github.Colzry.RLink";
+    const USER: &str = "profiles";
+    let default = keyring::Entry::new(SERVICE, USER)?;
+    #[cfg(target_os = "linux")]
+    {
+        let dedicated = keyring::Entry::new_with_target("RLink", SERVICE, USER)?;
+        linux_profile_key(&default, &dedicated, create)
+    }
+    #[cfg(target_os = "macos")]
+    match default.get_secret() {
+        Err(keyring::Error::NoEntry) if create => create_key(&default),
+        other => Ok(other?),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_profile_key(
+    default: &keyring::Entry,
+    dedicated: &keyring::Entry,
+    create: bool,
+) -> Result<Vec<u8>> {
+    // keyring's legacy lookup asks for the "default" alias when no item
+    // matches. A missing alias is distinct from a lock or a dismissed prompt.
+    let destination = match default.get_secret() {
+        Ok(key) => return Ok(key),
+        Err(keyring::Error::NoEntry) => default,
+        Err(keyring::Error::NoStorageAccess(e))
+            if matches!(e.downcast_ref(), Some(secret_service::Error::NoResult)) =>
+        {
+            dedicated
+        }
+        Err(e) => return Err(e.into()),
+    };
+    // The user may have configured a default collection since the first save.
+    match dedicated.get_secret() {
+        Err(keyring::Error::NoEntry) if create => create_key(destination),
+        other => Ok(other?),
+    }
+}
+
+fn create_key(vault: &keyring::Entry) -> Result<Vec<u8>> {
+    let mut key = vec![0; 32];
+    getrandom::fill(&mut key)?;
+    vault.set_secret(&key)?;
+    Ok(key)
 }
 
 fn crypt(data: &[u8], key: &[u8], encrypt: bool) -> Result<Vec<u8>> {
@@ -108,6 +147,64 @@ fn crypt(data: &[u8], key: &[u8], encrypt: bool) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    mod linux {
+        use super::*;
+        use keyring::{Entry, Error, mock::MockCredential};
+
+        fn entry() -> Entry {
+            Entry::new_with_credential(Box::<MockCredential>::default())
+        }
+
+        fn fail_next(entry: &Entry, error: secret_service::Error) {
+            entry
+                .get_credential()
+                .downcast_ref::<MockCredential>()
+                .unwrap()
+                .set_error(keyring::secret_service::decode_error(error));
+        }
+
+        #[test]
+        fn missing_default_uses_persistent_rlink_collection() -> Result<()> {
+            let (default, dedicated) = (entry(), entry());
+            fail_next(&default, secret_service::Error::NoResult);
+            let key = linux_profile_key(&default, &dedicated, true)?;
+            assert_eq!(key.len(), 32);
+            assert_eq!(dedicated.get_secret()?, key);
+            assert!(matches!(default.get_secret(), Err(Error::NoEntry)));
+
+            fail_next(&default, secret_service::Error::NoResult);
+            assert_eq!(linux_profile_key(&default, &dedicated, false)?, key);
+            // The default alias now exists, but the key is still in RLink.
+            assert_eq!(linux_profile_key(&default, &dedicated, false)?, key);
+            Ok(())
+        }
+
+        #[test]
+        fn prefer_default_and_do_not_bypass_access_errors() -> Result<()> {
+            let (default, dedicated) = (entry(), entry());
+            let key = linux_profile_key(&default, &dedicated, true)?;
+            assert_eq!(default.get_secret()?, key);
+            dedicated.set_secret(&[1; 32])?;
+            assert_eq!(linux_profile_key(&default, &dedicated, false)?, key);
+            for error in [secret_service::Error::Locked, secret_service::Error::Prompt] {
+                fail_next(&default, error);
+                assert!(linux_profile_key(&default, &dedicated, true).is_err());
+            }
+            Ok(())
+        }
+
+        #[test]
+        fn never_replace_a_missing_key_for_existing_profiles() {
+            let (default, dedicated) = (entry(), entry());
+            fail_next(&default, secret_service::Error::NoResult);
+            assert!(linux_profile_key(&default, &dedicated, false).is_err());
+            assert!(matches!(dedicated.get_secret(), Err(Error::NoEntry)));
+            assert!(matches!(default.get_secret(), Err(Error::NoEntry)));
+        }
+    }
+
     #[test]
     fn profile_roundtrip() {
         let key = [10; 32];

@@ -100,6 +100,8 @@ RLink 默认在每次启动时通过 [GitHub Releases](https://github.com/Colzry
 
 Linux 默认数据目录为 `~/.local/share/rlink`，也支持 `$XDG_DATA_HOME/rlink`。macOS 使用 `~/Library/Application Support/RLink`。配置由系统密钥环或钥匙串中的密钥加密。编辑文件时会在 `mounts/` 下暂存未加密的内容，同步或关闭文件时上传。剩余空间按暂存盘计算，远端配额以服务器为准。上传失败时请恢复网络后重试卸载，清理暂存目录前请先检查未上传内容。重命名不会覆盖同名目标，部分编辑器的替换保存可能需要改用另存为。
 
+Linux 上，测试连接只检查远端访问。「保存并挂载」还需要桌面环境的 Secret Service。首次保存时，如果系统没有默认密钥环，RLink 会请求创建名为 `RLink` 的专用密钥环。请按系统提示完成创建或解锁。删除密钥环中的加密密钥会导致已保存的连接无法读取。
+
 **Windows**
 
 - 连接配置保存在 `%LOCALAPPDATA%\RLink\profiles.dat`，由 Windows DPAPI 为当前用户加密。语言偏好单独保存在 `language.txt`。文件内容缓存在 `mounts\` 下，按普通本地文件存储。

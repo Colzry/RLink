@@ -100,6 +100,8 @@ When a newer stable version is available, RLink shows it in the window and tray 
 
 Linux stores data in `$XDG_DATA_HOME/rlink` or `~/.local/share/rlink`. macOS uses `~/Library/Application Support/RLink`. A key stored in the system keyring or Keychain encrypts connection settings. Edits use unencrypted staging files under `mounts/` and upload on sync or close. Reported free space reflects the staging disk. The server may have a separate quota. After upload failures, reconnect and retry unmounting. Check for unsent files before clearing this directory. Renaming over an existing file is unsupported, so some editors may require Save As.
 
+On Linux, testing a connection checks remote access. Saving and mounting also requires a desktop Secret Service provider. If there is no default keyring on the first save, RLink asks the provider to create a dedicated keyring named `RLink`. Follow any prompts to create or unlock it. Deleting the encryption key makes saved connections unreadable.
+
 **Windows**
 
 - Windows DPAPI protects saved connections in `%LOCALAPPDATA%\RLink\profiles.dat`. The interface preference lives in `language.txt`. Cached content under `mounts\` is stored as ordinary local files.
