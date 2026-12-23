@@ -87,7 +87,7 @@ impl Registration {
         let registration = CF_SYNC_REGISTRATION {
             StructSize: size_of::<CF_SYNC_REGISTRATION>() as u32,
             ProviderName: w!("RLink"),
-            ProviderVersion: w!("0.1.0"),
+            ProviderVersion: w!("0.1.1"),
             ..Default::default()
         };
         let policies = CF_SYNC_POLICIES {

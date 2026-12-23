@@ -26,6 +26,12 @@ In this Windows example, select **Mount** beside **Studio Library** to open it a
 - **Background connections.** Manage drives and shares from the tray. Choose which ones to restore when you sign in.
 - **English and Simplified Chinese.** Switch the window and tray menu together in Settings.
 
+## What's new in v0.1.1
+
+Linux now saves connections with a random local key by default. Upgrading may require one last keyring unlock to migrate existing connections. You can enable the system keyring under **Settings → Local data**. On Wayland, closing the window keeps connections running when a tray is available. Reopening restores the window size and maximized state.
+
+[Download v0.1.1](https://github.com/Colzry/RLink/releases/tag/v0.1.1) · [Release notes and upgrade guide](docs/releases/v0.1.1.md#english)
+
 ## Quick start
 
 ### Windows installation
@@ -34,8 +40,8 @@ RLink supports Windows 10 22H2 and Windows 11 x64.
 
 | File | When to use it |
 | --- | --- |
-| `RLink-0.1.0-x64-setup.exe` | The first screen shows the install folder. Edit the path or select **Browse**, then **Install**. |
-| `RLink-0.1.0-x64.msi` | Open the same setup wizard with Windows Installer. |
+| `RLink-0.1.1-x64-setup.exe` | The first screen shows the install folder. Edit the path or select **Browse**, then **Install**. |
+| `RLink-0.1.1-x64.msi` | Open the same setup wizard with Windows Installer. |
 | `RLink.exe` | Run the app without installing it. |
 
 Both installers work offline and install for all users in `C:\Program Files\RLink` by default. Windows may ask for administrator approval. Selecting `D:\Apps` adds an `RLink` subfolder automatically. Selecting an existing `RLink` folder keeps that path. Clear **Create a desktop shortcut** to keep only the Start menu shortcut.
@@ -47,6 +53,9 @@ RLink uses Windows drive mapping and Cloud Files, with no additional mount drive
 ### Linux and macOS
 
 Linux and macOS use built-in protocol clients and FUSE to mount remote folders.
+
+- **Linux x86_64** users can choose `.deb` for Debian or Ubuntu, `.rpm` for Fedora, or a portable `.AppImage`. Make the AppImage executable before launching it.
+- **macOS** users should choose `arm64.dmg` for Apple silicon or `x86_64.dmg` for Intel. The app is ad hoc signed and has no Apple notarization.
 
 | Platform | Requirements | Verification |
 | --- | --- | --- |

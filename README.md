@@ -26,6 +26,12 @@
 - **后台运行。** 从托盘管理挂载和分享，按连接选择登录后自动恢复的项目。
 - **中英文切换。** 在设置中切换语言，主窗口和托盘菜单同步生效。
 
+## v0.1.1 更新
+
+Linux 现在默认使用本地随机密钥保存连接。升级时可能需要解锁一次旧密钥环，迁移完成后无需再解锁。仍想使用系统密钥环的用户可在「设置 → 本地数据」中开启。Wayland 下，有托盘时点击窗口关闭按钮会保留后台连接，重新打开时恢复窗口尺寸和最大化状态。
+
+[下载 v0.1.1](https://github.com/Colzry/RLink/releases/tag/v0.1.1) · [完整更新日志与升级说明](docs/releases/v0.1.1.md)
+
 ## 快速上手
 
 ### Windows 安装
@@ -34,8 +40,8 @@
 
 | 文件 | 适用场景 |
 | --- | --- |
-| `RLink-0.1.0-x64-setup.exe` | 首页直接显示安装目录。可编辑路径或点击 **Browse** 选择文件夹，再点击 **Install** |
-| `RLink-0.1.0-x64.msi` | 通过 Windows Installer 打开相同的安装向导 |
+| `RLink-0.1.1-x64-setup.exe` | 首页直接显示安装目录。可编辑路径或点击 **Browse** 选择文件夹，再点击 **Install** |
+| `RLink-0.1.1-x64.msi` | 通过 Windows Installer 打开相同的安装向导 |
 | `RLink.exe` | 免安装，直接运行 |
 
 两个安装包均可离线使用，默认安装到 `C:\Program Files\RLink`，供所有用户使用。安装时可能需要管理员确认。选择 `D:\Apps` 后，向导会自动补上 `RLink`，已有同名目录时不会重复添加。默认创建开始菜单和桌面快捷方式，取消勾选 **Create a desktop shortcut** 即可跳过桌面快捷方式。
@@ -48,9 +54,12 @@ RLink 使用 Windows 自带的盘符映射和云文件功能，无需安装额�
 
 Linux 和 macOS 使用内置协议客户端，通过 FUSE 挂载远程目录。
 
+- **Linux x86_64**　Debian / Ubuntu 选择 `.deb`，Fedora 选择 `.rpm`。使用 `.AppImage` 前请先赋予可执行权限。
+- **macOS**　Apple 芯片选择 `arm64.dmg`，Intel 选择 `x86_64.dmg`。应用采用临时签名，未经 Apple 公证。
+
 | 平台 | 运行条件 | 测试情况 |
 | --- | --- | --- |
-| Linux | 图形桌面、FUSE 3、可访问的 `/dev/fuse`、`xdg-open`和字体。系统托盘需支持 StatusNotifierItem | 在 x86_64 Linux 虚拟机中验证了三种协议的挂载和读写、本地分享与离屏渲染 |
+| Linux | 图形桌面、FUSE 3、可访问的 `/dev/fuse`、`xdg-open` 和字体。系统托盘需支持 StatusNotifierItem | 在 x86_64 Linux 虚拟机中验证了三种协议的挂载和读写、本地分享与离屏渲染 |
 | macOS 13+ | 安装并按提示启用 [macFUSE](https://macfuse.github.io/)，保存连接时允许 RLink 访问钥匙串 | Apple 芯片和 Intel 的 DMG 均已通过镜像、签名和架构检查，待实机验证挂载 |
 
 挂载时可保留自动生成的目录（如 `~/RLink/Mount-1`），或选择空目录。手动输入时请用绝对路径。挂载目录不能相互嵌套。正常卸载时，仅清理本次自动创建的空挂载点。Linux 桌面没有可用托盘时，关闭窗口将走退出流程。登录启动分别使用 XDG Autostart 和 LaunchAgent。
