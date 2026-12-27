@@ -103,6 +103,80 @@ pub fn open_folder(path: &str) -> Result<()> {
         .spawn()?;
     Ok(())
 }
+
+// Same component GUID as installer/Product.wxs and installer/uninstall.rs.
+const APP_COMPONENT: windows_sys::core::PCWSTR =
+    windows_sys::w!("{A5E64266-8ADB-4E94-A7BC-CDEBF1B87B35}");
+
+fn normalize_dir(path: &Path) -> String {
+    let s = path.to_string_lossy();
+    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
+    s.trim_end_matches(['\\', '/']).to_ascii_lowercase()
+}
+
+fn msi_install_dir() -> Option<std::path::PathBuf> {
+    use windows_sys::Win32::System::ApplicationInstallationAndServicing::MsiGetProductCodeW;
+    use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY};
+    let mut code = [0u16; 39];
+    if unsafe { MsiGetProductCodeW(APP_COMPONENT, code.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    let folder = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(r"Software\Colzry\RLink", KEY_READ | KEY_WOW64_64KEY)
+        .ok()?
+        .get_value::<String, _>("InstallFolder")
+        .ok()?;
+    (!folder.is_empty()).then(|| std::path::PathBuf::from(folder))
+}
+
+pub fn detect_install_target() -> Result<super::InstallTarget> {
+    ensure!(cfg!(target_arch = "x86_64"), lang::update_unsupported());
+    let exe = env::current_exe().context(lang::update_unsupported())?;
+    if let (Some(parent), Some(installed)) = (exe.parent(), msi_install_dir())
+        && normalize_dir(parent) == normalize_dir(&installed)
+    {
+        return Ok(super::InstallTarget::Msi);
+    }
+    Ok(super::InstallTarget::Portable(exe))
+}
+
+pub fn launch_installer(target: &super::InstallTarget, package: &Path) -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    let system = env::var_os("SystemRoot")
+        .map(std::path::PathBuf::from)
+        .context(lang::system_missing())?;
+    let ps = system.join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let pid = std::process::id().to_string();
+    let exe = match target {
+        super::InstallTarget::Msi => env::current_exe()?,
+        super::InstallTarget::Portable(path) => {
+            let parent = path.parent().context(lang::update_install_failed())?;
+            let probe = tempfile::NamedTempFile::new_in(parent)
+                .context(lang::update_folder_readonly())?;
+            drop(probe);
+            path.clone()
+        }
+    };
+    let script = match target {
+        super::InstallTarget::Msi => {
+            "$p=[int]$env:RLINK_PID;$d=(Get-Date).AddSeconds(30);while((Get-Date)-lt $d -and (Get-Process -Id $p -ErrorAction SilentlyContinue)){Start-Sleep -Milliseconds 150};$pkg=$env:RLINK_PKG;$exe=$env:RLINK_EXE;$msi=Join-Path $env:SystemRoot 'System32\\msiexec.exe';$c=-1;try{$r=Start-Process -FilePath $msi -ArgumentList @('/i',('\"'+$pkg+'\"'),'/passive','/norestart') -Wait -PassThru;$c=$r.ExitCode}catch{};Remove-Item -LiteralPath $pkg -Force -ErrorAction SilentlyContinue;Remove-Item -LiteralPath (Split-Path $pkg) -ErrorAction SilentlyContinue;if(($c -eq 0 -or $c -eq 3010) -and (Test-Path -LiteralPath $exe)){Start-Process -FilePath $exe}"
+        }
+        super::InstallTarget::Portable(_) => {
+            "$pkg=$env:RLINK_PKG;$exe=$env:RLINK_EXE;$new=\"$exe.new\";$bak=\"$exe.bak\";try{Copy-Item -LiteralPath $pkg -Destination $new -Force -ErrorAction Stop}catch{Remove-Item -LiteralPath $pkg -Force -ErrorAction SilentlyContinue;Remove-Item -LiteralPath (Split-Path $pkg) -ErrorAction SilentlyContinue;exit 1};$p=[int]$env:RLINK_PID;$d=(Get-Date).AddSeconds(30);while((Get-Date)-lt $d -and (Get-Process -Id $p -ErrorAction SilentlyContinue)){Start-Sleep -Milliseconds 150};$ok=$false;for($i=0;$i -lt 15;$i++){try{Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue;Move-Item -LiteralPath $exe -Destination $bak -Force -ErrorAction Stop;try{Move-Item -LiteralPath $new -Destination $exe -Force -ErrorAction Stop}catch{Move-Item -LiteralPath $bak -Destination $exe -Force -ErrorAction SilentlyContinue;throw};$ok=$true;break}catch{Start-Sleep -Milliseconds 250}};Remove-Item -LiteralPath $pkg -Force -ErrorAction SilentlyContinue;Remove-Item -LiteralPath (Split-Path $pkg) -ErrorAction SilentlyContinue;if($ok){Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue;Start-Process -FilePath $exe}else{Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue}"
+        }
+    };
+    Command::new(ps)
+        .creation_flags(0x08000000)
+        .current_dir(env::temp_dir())
+        .env("RLINK_PID", pid)
+        .env("RLINK_PKG", package)
+        .env("RLINK_EXE", exe)
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
+        .spawn()
+        .context(lang::update_install_failed())?;
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,6 +197,24 @@ mod tests {
         assert_eq!(Action::parse("stop:42"), Some(Action::Stop(42)));
         assert_eq!(Action::parse("open:bad"), None);
         assert_eq!(Action::parse("quit"), Some(Action::Quit));
+    }
+    #[test]
+    fn install_target_names_and_paths() {
+        assert_eq!(
+            normalize_dir(Path::new(r"\\?\C:\Program Files\RLink\")),
+            r"c:\program files\rlink"
+        );
+        let ver = semver::Version::new(0, 2, 0);
+        assert_eq!(
+            crate::desktop::InstallTarget::Msi.asset_name(&ver).unwrap(),
+            "RLink-0.2.0-x64.msi"
+        );
+        assert_eq!(
+            crate::desktop::InstallTarget::Portable(std::path::PathBuf::from("RLink.exe"))
+                .asset_name(&ver)
+                .unwrap(),
+            "RLink.exe"
+        );
     }
 
     #[test]

@@ -117,6 +117,123 @@ pub fn set_autostart(enabled: bool) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+pub fn detect_install_target() -> Result<super::InstallTarget> {
+    ensure!(cfg!(target_arch = "x86_64"), lang::update_unsupported());
+    let exe = env::current_exe().context(lang::update_unsupported())?;
+    if let (Some(image), Some(dir)) = (env::var_os("APPIMAGE"), env::var_os("APPDIR"))
+        && Path::new(&image).is_absolute()
+        && Path::new(&image).is_file()
+        && Path::new(&dir).join("usr/bin/rlink") == exe
+    {
+        return Ok(super::InstallTarget::AppImage(PathBuf::from(image)));
+    }
+    if exe == Path::new("/usr/bin/rlink") {
+        if Command::new("dpkg-query")
+            .args(["-W", "-f=${Status}", "rlink"])
+            .output()
+            .is_ok_and(|o| {
+                o.status.success()
+                    && String::from_utf8_lossy(&o.stdout).contains("install ok installed")
+            })
+        {
+            return Ok(super::InstallTarget::Deb);
+        }
+        if Command::new("rpm")
+            .args(["-q", "rlink"])
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            return Ok(super::InstallTarget::Rpm);
+        }
+    }
+    anyhow::bail!(lang::update_unsupported())
+}
+
+#[cfg(target_os = "linux")]
+pub fn launch_installer(target: &super::InstallTarget, package: &Path) -> Result<()> {
+    let pid = std::process::id().to_string();
+    match target {
+        super::InstallTarget::AppImage(image) => {
+            use std::os::unix::fs::PermissionsExt;
+            let parent = image.parent().context(lang::update_install_failed())?;
+            let probe = tempfile::NamedTempFile::new_in(parent)
+                .context(lang::update_folder_readonly())?;
+            drop(probe);
+            let staged = image.with_extension("AppImage.new");
+            fs::copy(package, &staged).context(lang::update_install_failed())?;
+            fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))
+                .context(lang::update_install_failed())?;
+            let script = "while kill -0 \"$RLINK_PID\" 2>/dev/null; do sleep 0.15; done; rm -f \"$RLINK_PKG\"; mv -f \"$RLINK_NEW\" \"$RLINK_TARGET\" && exec \"$RLINK_TARGET\"";
+            Command::new("/bin/sh")
+                .current_dir(env::temp_dir())
+                .env("RLINK_PID", pid)
+                .env("RLINK_PKG", package)
+                .env("RLINK_NEW", &staged)
+                .env("RLINK_TARGET", image)
+                .args(["-c", script])
+                .spawn()
+                .context(lang::update_install_failed())?;
+        }
+        super::InstallTarget::Deb | super::InstallTarget::Rpm => {
+            let tool = if matches!(target, super::InstallTarget::Deb) {
+                "dpkg -i"
+            } else {
+                "rpm -U"
+            };
+            let script = format!(
+                "while kill -0 \"$RLINK_PID\" 2>/dev/null; do sleep 0.15; done; pkexec {tool} \"$RLINK_PKG\"; status=$?; rm -f \"$RLINK_PKG\"; [ \"$status\" -eq 0 ] && exec /usr/bin/rlink"
+            );
+            Command::new("/bin/sh")
+                .current_dir(env::temp_dir())
+                .env("RLINK_PID", pid)
+                .env("RLINK_PKG", package)
+                .args(["-c", &script])
+                .spawn()
+                .context(lang::update_install_failed())?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub fn detect_install_target() -> Result<super::InstallTarget> {
+    let exe = env::current_exe().context(lang::update_unsupported())?;
+    let app = exe
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+        .filter(|p| p.extension().is_some_and(|e| e == "app"))
+        .context(lang::update_unsupported())?;
+    Ok(super::InstallTarget::AppBundle(app.to_path_buf()))
+}
+
+#[cfg(target_os = "macos")]
+pub fn launch_installer(target: &super::InstallTarget, package: &Path) -> Result<()> {
+    let super::InstallTarget::AppBundle(app) = target;
+    let parent = app.parent().context(lang::update_install_failed())?;
+    let writable = tempfile::NamedTempFile::new_in(parent).is_ok();
+    let mount = tempfile::tempdir()?.keep();
+    let stage = parent.join(".RLink-update.app");
+    let pid = std::process::id().to_string();
+    let script = if writable {
+        "while kill -0 \"$RLINK_PID\" 2>/dev/null; do sleep 0.15; done; hdiutil attach -nobrowse -readonly -mountpoint \"$RLINK_MNT\" \"$RLINK_PKG\" || { rm -f \"$RLINK_PKG\"; rmdir \"$RLINK_MNT\"; exit 1; }; rm -rf \"$RLINK_STAGE\"; ditto \"$RLINK_MNT/RLink.app\" \"$RLINK_STAGE\"; status=$?; hdiutil detach \"$RLINK_MNT\" || true; rmdir \"$RLINK_MNT\" || true; rm -f \"$RLINK_PKG\"; [ \"$status\" -eq 0 ] || { rm -rf \"$RLINK_STAGE\"; exit 1; }; bak=\"$RLINK_APP.bak\"; rm -rf \"$bak\"; mv \"$RLINK_APP\" \"$bak\" && { mv \"$RLINK_STAGE\" \"$RLINK_APP\" || { mv \"$bak\" \"$RLINK_APP\"; rm -rf \"$RLINK_STAGE\"; exit 1; }; rm -rf \"$bak\"; /usr/bin/open \"$RLINK_APP\"; }"
+    } else {
+        "while kill -0 \"$RLINK_PID\" 2>/dev/null; do sleep 0.15; done; hdiutil attach -nobrowse -readonly -mountpoint \"$RLINK_MNT\" \"$RLINK_PKG\" || { rm -f \"$RLINK_PKG\"; rmdir \"$RLINK_MNT\"; exit 1; }; bak=\"$RLINK_APP.bak\"; osascript -e 'on run argv' -e 'set src to item 1 of argv' -e 'set dst to item 2 of argv' -e 'set bak to item 3 of argv' -e 'do shell script \"rm -rf \" & quoted form of bak & \" && mv \" & quoted form of dst & \" \" & quoted form of bak & \" && (ditto \" & quoted form of src & \" \" & quoted form of dst & \" || (mv \" & quoted form of bak & \" \" & quoted form of dst & \"; exit 1)) && rm -rf \" & quoted form of bak\" with administrator privileges' -e 'end run' \"$RLINK_MNT/RLink.app\" \"$RLINK_APP\" \"$bak\"; status=$?; hdiutil detach \"$RLINK_MNT\" || true; rmdir \"$RLINK_MNT\" || true; rm -f \"$RLINK_PKG\"; [ \"$status\" -eq 0 ] && /usr/bin/open \"$RLINK_APP\""
+    };
+    Command::new("/bin/sh")
+        .current_dir(env::temp_dir())
+        .env("RLINK_PID", pid)
+        .env("RLINK_PKG", package)
+        .env("RLINK_APP", app)
+        .env("RLINK_MNT", mount)
+        .env("RLINK_STAGE", stage)
+        .args(["-c", script])
+        .spawn()
+        .context(lang::update_install_failed())?;
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 fn startup(exe: &str) -> Result<(PathBuf, String)> {
     let path = env::home_dir()

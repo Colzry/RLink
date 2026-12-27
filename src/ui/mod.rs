@@ -52,6 +52,7 @@ impl Page {
 enum Confirmation {
     Exit,
     Disconnect,
+    InstallUpdate,
     Remove(u64),
 }
 
@@ -80,6 +81,7 @@ pub struct Workspace {
     form: Option<Form>,
     closing: bool,
     stopping_all: bool,
+    installing_update: bool,
     startup_mounts: Vec<u64>,
     art: Bitmap,
     icon: Bitmap,
@@ -120,6 +122,7 @@ impl Workspace {
             form: None,
             closing: false,
             stopping_all: false,
+            installing_update: false,
             startup_mounts: vec![],
             icon: Bitmap::from_png(include_bytes!(concat!(env!("OUT_DIR"), "/icon.png")))?,
             wayland_window: None,
@@ -242,7 +245,18 @@ impl Workspace {
             };
             if ids.is_empty() {
                 self.stopping_all = false;
-                self.quit = self.closing;
+                if self.installing_update {
+                    self.installing_update = false;
+                    match self.start_update_installer() {
+                        Ok(()) => self.quit = true,
+                        Err(e) => {
+                            self.closing = false;
+                            self.notify(true, format!("{e:#}"));
+                        }
+                    }
+                } else {
+                    self.quit = self.closing;
+                }
             }
             for id in ids {
                 self.toggle(id)
@@ -321,7 +335,11 @@ impl Workspace {
         if let Some(old) = next.iter_mut().find(|q| q.id == p.id) {
             self.failed.remove(&p.id);
             // Don't replay cached writes on a different server or account.
-            if old.address() != p.address() || old.user != p.user || old.domain != p.domain {
+            if old.address() != p.address()
+                || old.user != p.user
+                || old.domain != p.domain
+                || old.key_path != p.key_path
+            {
                 p.id = getrandom::u64().unwrap()
             }
             *old = p.clone();
@@ -387,6 +405,7 @@ impl Workspace {
                     Err(e) => {
                         this.closing = false;
                         this.stopping_all = false;
+                        this.installing_update = false;
                         if !stop {
                             this.failed.insert(id);
                         }

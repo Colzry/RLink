@@ -18,6 +18,7 @@ pub enum Kind {
     Dav,
     Smb,
     Ftp,
+    Sftp,
     Share,
 }
 
@@ -27,6 +28,7 @@ impl Kind {
             Self::Dav => "WebDAV",
             Self::Smb => "SMB",
             Self::Ftp => "FTP",
+            Self::Sftp => "SFTP",
             Self::Share => lang::local_share(),
         }
     }
@@ -35,6 +37,7 @@ impl Kind {
             Self::Dav => 0,
             Self::Smb => 445,
             Self::Ftp => 21,
+            Self::Sftp => 22,
             Self::Share => 8080,
         }
     }
@@ -52,6 +55,8 @@ pub struct Profile {
     pub password: String,
     pub domain: String,
     pub ftps: bool,
+    #[serde(default)]
+    pub key_path: String,
     #[serde(default)]
     pub inplace: bool,
     #[serde(default)]
@@ -119,6 +124,7 @@ impl Profile {
             password: String::new(),
             domain: String::new(),
             ftps: false,
+            key_path: String::new(),
             inplace: false,
             compatibility: false,
             drive,
@@ -184,14 +190,13 @@ impl Profile {
                 .map(String::from)
                 .unwrap_or_else(|_| self.host.clone()),
             Kind::Share => format!("http://{}:{}/", self.host, self.port),
-            Kind::Smb | Kind::Ftp => format!(
+            Kind::Smb | Kind::Ftp | Kind::Sftp => format!(
                 "{}://{}:{}/{}",
-                if self.kind == Kind::Smb {
-                    "smb"
-                } else if self.ftps {
-                    "ftps"
-                } else {
-                    "ftp"
+                match self.kind {
+                    Kind::Smb => "smb",
+                    Kind::Sftp => "sftp",
+                    _ if self.ftps => "ftps",
+                    _ => "ftp",
                 },
                 self.host,
                 self.port,
@@ -208,6 +213,7 @@ impl Profile {
             &self.user,
             &self.password,
             &self.domain,
+            &self.key_path,
         ] {
             ensure!(!field.chars().any(char::is_control), lang::control_chars());
         }
@@ -236,7 +242,7 @@ impl Profile {
                     lang::user_required()
                 );
             }
-            Kind::Smb | Kind::Ftp => {
+            Kind::Smb | Kind::Ftp | Kind::Sftp => {
                 ensure!(
                     !self.host.is_empty()
                         && !self.host.contains([':', '/', '\\', '@', ' ', '?', '#'])
@@ -248,7 +254,15 @@ impl Profile {
                         && !self.path.split('/').any(|s| matches!(s, "." | "..")),
                     lang::invalid_path()
                 );
-                ensure!(!self.user.is_empty(), lang::ftp_user_required());
+                if self.kind == Kind::Sftp {
+                    ensure!(!self.user.is_empty(), lang::sftp_user_required());
+                    ensure!(
+                        self.key_path.is_empty() || Path::new(&self.key_path).is_absolute(),
+                        lang::key_path_invalid()
+                    );
+                } else {
+                    ensure!(!self.user.is_empty(), lang::ftp_user_required());
+                }
             }
             Kind::Share => {
                 ensure!(

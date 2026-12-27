@@ -20,17 +20,17 @@
 
 ## 主要功能
 
-- **挂载远程目录。** 将 WebDAV、SMB、FTP 或显式 FTPS 挂载为 Windows 盘符、Linux 或 macOS 目录，连接成功后自动打开文件管理器。
-- **按需读取。** WebDAV、内置 SMB 客户端和支持断点续传的 FTP/FTPS 可按播放器请求读取视频片段。
+- **挂载远程目录。** 将 WebDAV、SMB、FTP / 显式 FTPS 或 SFTP 挂载为 Windows 盘符、Linux 或 macOS 目录，连接成功后自动打开文件管理器。
+- **按需读取。** WebDAV、内置 SMB 客户端、SFTP 以及支持断点续传的 FTP/FTPS 可按播放器请求读取视频片段。
 - **本地分享。** 自行选择文件夹、监听地址、端口和登录凭据，默认只读。
 - **后台运行。** 从托盘管理挂载和分享，按连接选择登录后自动恢复的项目。
-- **中英文切换。** 在设置中切换语言，主窗口和托盘菜单同步生效。
+- **18 种界面语言。** 默认跟随系统语言，支持在设置中通过下拉列表切换简繁中文、英语、日语、韩语、德语、西班牙语、法语、葡萄牙语、意大利语、俄语、阿拉伯语、印地语、印尼语、泰语、越南语、荷兰语和波兰语，主窗口和托盘菜单同步生效。
 
-## v0.1.1 更新
+## v0.1.2 更新
 
-Linux 现在默认使用本地随机密钥保存连接。升级时可能需要解锁一次旧密钥环，迁移完成后无需再解锁。仍想使用系统密钥环的用户可在「设置 → 本地数据」中开启。Wayland 下，有托盘时点击窗口关闭按钮会保留后台连接，重新打开时恢复窗口尺寸和最大化状态。
+新增 SFTP 协议支持（密码、私钥文件及可选口令、TOFU 主机指纹固定校验），升级检查更新为应用内下载、SHA-256 校验后自动安装重启，并新增 18 种界面语言及下拉列表切换。
 
-[下载 v0.1.1](https://github.com/Colzry/RLink/releases/tag/v0.1.1) · [完整更新日志与升级说明](docs/releases/v0.1.1.md)
+[下载 v0.1.2](https://github.com/Colzry/RLink/releases/tag/v0.1.2) · [完整更新日志](docs/releases/v0.1.2.md)
 
 ## 快速上手
 
@@ -40,8 +40,8 @@ Linux 现在默认使用本地随机密钥保存连接。升级时可能需要�
 
 | 文件 | 适用场景 |
 | --- | --- |
-| `RLink-0.1.1-x64-setup.exe` | 首页直接显示安装目录。可编辑路径或点击 **Browse** 选择文件夹，再点击 **Install** |
-| `RLink-0.1.1-x64.msi` | 通过 Windows Installer 打开相同的安装向导 |
+| `RLink-0.1.2-x64-setup.exe` | 首页直接显示安装目录。可编辑路径或点击 **Browse** 选择文件夹，再点击 **Install** |
+| `RLink-0.1.2-x64.msi` | 通过 Windows Installer 打开相同的安装向导 |
 | `RLink.exe` | 免安装，直接运行 |
 
 两个安装包均可离线使用，默认安装到 `C:\Program Files\RLink`，供所有用户使用。安装时可能需要管理员确认。选择 `D:\Apps` 后，向导会自动补上 `RLink`，已有同名目录时不会重复添加。默认创建开始菜单和桌面快捷方式，取消勾选 **Create a desktop shortcut** 即可跳过桌面快捷方式。
@@ -64,7 +64,7 @@ Linux 和 macOS 使用内置协议客户端，通过 FUSE 挂载远程目录。
 
 挂载时可保留自动生成的目录（如 `~/RLink/Mount-1`），或选择空目录。手动输入时请用绝对路径。挂载目录不能相互嵌套。正常卸载时，仅清理本次自动创建的空挂载点。Linux 桌面没有可用托盘时，关闭窗口将走退出流程。登录启动分别使用 XDG Autostart 和 LaunchAgent。
 
-**界面语言**跟随系统显示语言。中文系统默认使用简体中文，其他语言默认使用英文。可在「设置 → 界面语言」中切换，主窗口与托盘菜单会记住手动选择。
+**界面语言**默认跟随系统显示语言，支持简繁中文、英语、日语、韩语、德语、西班牙语、法语、葡萄牙语、意大利语、俄语、阿拉伯语、印地语、印尼语、泰语、越南语、荷兰语和波兰语共 18 种语言。可在「设置 → 界面语言」下拉列表中切换，主窗口与托盘菜单会记住手动选择。
 
 ### 挂载远程目录
 
@@ -77,8 +77,9 @@ Linux 和 macOS 使用内置协议客户端，通过 FUSE 挂载远程目录。
 | WebDAV | `https://cloud.example.org/dav/` | 填写最终服务地址。单独填写的端口优先，留空则沿用地址中的端口或 HTTP/HTTPS 默认端口。 |
 | SMB | 服务器 `nas.example.org`，共享名 `Public/Photos` | 共享名和子目录可留空。留空时，挂载根目录列出服务器公开的磁盘共享。若服务器禁止列举共享，请填写共享名。Windows 指定共享时，445 端口的可写连接默认由 Windows 映射。 |
 | FTP / FTPS | 服务器 `ftp.example.org`，远程目录 `/media` | 目录留空时使用登录目录。普通 FTP 明文传输账号和数据，服务器支持时建议开启「显式 FTPS」。 |
+| SFTP | 服务器 `nas.example.org`，端口 `22`，远程目录 `/srv/media` | 目录留空时使用登录目录。支持密码（含 `keyboard-interactive` 回退）或私钥文件（可选口令）登录。首次连接自动记录服务器指纹，变更时拒绝连接，可在编辑连接中清除。 |
 
-跳转播放需要 WebDAV 服务端支持 HTTP Range，或 FTP/FTPS 服务端支持 REST。若 FTP 服务端不支持断点读取，首次访问会完整缓存文件。播放器的预读、资源管理器生成缩略图等操作也会触发读取。Windows 云文件的已读片段保留在本地，正常卸载后清理。
+跳转播放需要 WebDAV 服务端支持 HTTP Range，或 FTP/FTPS 服务端支持 REST；内置 SMB 和 SFTP 原生支持按偏移读取。若 FTP 服务端不支持断点读取，首次访问会完整缓存文件。播放器的预读、资源管理器生成缩略图等操作也会触发读取。Windows 云文件的已读片段保留在本地，正常卸载后清理。
 
 ### 通过 WebDAV 分享本地文件夹
 
@@ -101,7 +102,7 @@ Linux 和 macOS 使用内置协议客户端，通过 FUSE 挂载远程目录。
 
 RLink 默认在每次启动时通过 [GitHub Releases](https://github.com/Colzry/RLink/releases) 在后台检查一次更新，登录后从托盘启动时也会检查。关闭「设置 → 启动时自动检查更新」后，程序下次启动时会跳过检查。你仍可随时点击「检查更新」。
 
-发现新的正式版后，主窗口和托盘菜单会显示提示。点击「查看新版」即可在浏览器中打开发布页。检查使用 GitHub 公开接口，不会发送已保存的连接信息或密码。
+发现新的正式版后，主窗口和托盘菜单会显示提示。点击 **「下载并安装」** 即可在应用内下载当前平台对应的安装包（Windows 安装版使用 `.msi`、免安装版直接替换 `RLink.exe`；Linux 支持 `AppImage`、`.deb`、`.rpm`；macOS 支持 `.dmg`）。仅允许 HTTPS 访问 GitHub 官方下载域名，并强制校验 SHA-256，校验通过后自动安装并重启。有活跃挂载或分享时会先提示卸载并刷新上传队列；若下载或自动安装失败，可点击 **「查看新版」** 前往发布页手动下载。检查使用 GitHub 公开接口，不会发送已保存的连接信息或密码。
 
 [![设置页中的启动时自动检查更新开关、手动检查按钮与 GitHub 仓库链接](docs/images/settings-zh.png)](docs/images/settings-zh.png)
 
@@ -115,8 +116,8 @@ Linux 默认使用本地随机密钥加密连接配置。首次保存时，RLink
 
 **Windows**
 
-- 连接配置保存在 `%LOCALAPPDATA%\RLink\profiles.dat`，由 Windows DPAPI 为当前用户加密。语言偏好单独保存在 `language.txt`。文件内容缓存在 `mounts\` 下，按普通本地文件存储。
-- WebDAV、FTP 和内置 SMB 挂载会在后台写回改动。卸载前请先关闭正在编辑的文件。上传失败时盘符会保留，可查看「运行日志」，解决问题后再次卸载。异常退出后，清理缓存前请先检查是否有未上传的文件。
+- 连接配置保存在 `%LOCALAPPDATA%\RLink\profiles.dat`，由 Windows DPAPI 为当前用户加密。语言偏好单独保存在 `language.txt`，SFTP 主机指纹保存在 `known_hosts.json`。文件内容缓存在 `mounts\` 下，按普通本地文件存储。
+- WebDAV、FTP、SFTP 和内置 SMB 挂载会在后台写回改动。卸载前请先关闭正在编辑的文件。上传失败时盘符会保留，可查看「运行日志」，解决问题后再次卸载。异常退出后，清理缓存前请先检查是否有未上传的文件。
 - 其他设备修改了文件时，重新挂载即可刷新已缓存的目录。避免同时在多台设备编辑同一个文件。文件名需符合 Windows 命名规则。
 - SMB 提示账号冲突时，可使用 Windows 已连接的账号，或开启「兼容模式」。只读 SMB 和非标准端口也会使用内置客户端。
 
@@ -211,7 +212,7 @@ Remove-Item Env:RLINK_DOC_IMAGES
 | Linux 与 macOS 集成 | [fuser](https://github.com/cberner/fuser)、[macFUSE](https://macfuse.github.io/)、[ksni](https://github.com/iovxw/ksni)、[arboard](https://github.com/1Password/arboard)、[keyring](https://crates.io/crates/keyring)、[RustCrypto](https://github.com/RustCrypto/AEADs)、[rustix](https://github.com/bytecodealliance/rustix)、[sys-locale](https://crates.io/crates/sys-locale) |
 | 盘符映射与云文件 | [windows-rs](https://github.com/microsoft/windows-rs)、[windows-sys](https://github.com/microsoft/windows-rs)、[cloud-filter](https://github.com/ho-229/cloud-filter-rs) |
 | WebDAV 与 HTTP | [dav-server](https://github.com/messense/dav-server-rs)、[ureq](https://github.com/algesten/ureq)、[quick-xml](https://github.com/tafia/quick-xml)、[hyper](https://github.com/hyperium/hyper)、[hyper-util](https://github.com/hyperium/hyper-util) |
-| SMB、FTP 与 FTPS | [smb-rs](https://github.com/afiffon/smb-rs)、[SuppaFTP](https://github.com/veeso/suppaftp) |
+| SMB、FTP、FTPS 与 SFTP | [smb-rs](https://github.com/afiffon/smb-rs)、[SuppaFTP](https://github.com/veeso/suppaftp)、[russh](https://github.com/warp-tech/russh)、[russh-sftp](https://github.com/AspectUnk/russh-sftp) |
 | 托盘、菜单与开机自启动 | [tray-icon](https://github.com/tauri-apps/tray-icon)、[muda](https://github.com/tauri-apps/muda)、[winreg](https://github.com/gentoo90/winreg-rs) |
 | 异步任务与事件 | [Rayon](https://github.com/rayon-rs/rayon)、[Tokio](https://github.com/tokio-rs/tokio)、[async-channel](https://github.com/smol-rs/async-channel) |
 | 构建与打包 | [Rust](https://www.rust-lang.org/)、[resvg](https://github.com/linebender/resvg)、[embed-resource](https://github.com/nabijaczleweli/rust-embed-resource)、[WiX Toolset](https://github.com/wixtoolset/wix) |

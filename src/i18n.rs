@@ -1,5 +1,6 @@
-//! English and Simplified Chinese messages. Both variants are checked by
-//! Rust's formatter. Only the per-user language code is stored on disk.
+//! Multi-language UI messages (18 languages), defaulting to the system locale.
+//! Every pack implements the full `Pack` struct so missing keys fail to compile,
+//! and unit tests verify placeholder parity across every locale.
 use std::{
     fmt::Display,
     fs,
@@ -8,410 +9,1083 @@ use std::{
     sync::atomic::{AtomicU8, Ordering},
 };
 
+mod ar;
+mod de;
+mod en;
+mod es;
+mod fr;
+mod hi;
+mod id;
+mod it;
+mod ja;
+mod ko;
+mod nl;
+mod pl;
+mod pt;
+mod ru;
+mod th;
+mod vi;
+mod zh_cn;
+mod zh_tw;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Language {
     #[default]
     English,
     Chinese,
+    TraditionalChinese,
+    Japanese,
+    Korean,
+    German,
+    Spanish,
+    French,
+    Portuguese,
+    Italian,
+    Russian,
+    Arabic,
+    Hindi,
+    Indonesian,
+    Thai,
+    Vietnamese,
+    Dutch,
+    Polish,
 }
 
 static LANGUAGE: AtomicU8 = AtomicU8::new(Language::English as u8);
 const FILE: &str = "language.txt";
 
 impl Language {
+    pub const ALL: [Self; 18] = [
+        Self::English,
+        Self::Chinese,
+        Self::TraditionalChinese,
+        Self::Japanese,
+        Self::Korean,
+        Self::German,
+        Self::Spanish,
+        Self::French,
+        Self::Portuguese,
+        Self::Italian,
+        Self::Russian,
+        Self::Arabic,
+        Self::Hindi,
+        Self::Indonesian,
+        Self::Thai,
+        Self::Vietnamese,
+        Self::Dutch,
+        Self::Polish,
+    ];
+
     pub fn current() -> Self {
-        match LANGUAGE.load(Ordering::Relaxed) {
-            v if v == Self::Chinese as u8 => Self::Chinese,
-            _ => Self::English,
-        }
+        let raw = LANGUAGE.load(Ordering::Relaxed);
+        Self::ALL
+            .into_iter()
+            .find(|&lang| lang as u8 == raw)
+            .unwrap_or(Self::English)
     }
+
     pub fn code(self) -> &'static str {
         match self {
             Self::English => "en",
             Self::Chinese => "zh-CN",
+            Self::TraditionalChinese => "zh-TW",
+            Self::Japanese => "ja",
+            Self::Korean => "ko",
+            Self::German => "de",
+            Self::Spanish => "es",
+            Self::French => "fr",
+            Self::Portuguese => "pt",
+            Self::Italian => "it",
+            Self::Russian => "ru",
+            Self::Arabic => "ar",
+            Self::Hindi => "hi",
+            Self::Indonesian => "id",
+            Self::Thai => "th",
+            Self::Vietnamese => "vi",
+            Self::Dutch => "nl",
+            Self::Polish => "pl",
         }
     }
+
+    pub fn native_name(self) -> &'static str {
+        match self {
+            Self::English => "English",
+            Self::Chinese => "简体中文",
+            Self::TraditionalChinese => "繁體中文",
+            Self::Japanese => "日本語",
+            Self::Korean => "한국어",
+            Self::German => "Deutsch",
+            Self::Spanish => "Español",
+            Self::French => "Français",
+            Self::Portuguese => "Português",
+            Self::Italian => "Italiano",
+            Self::Russian => "Русский",
+            Self::Arabic => "العربية",
+            Self::Hindi => "हिन्दी",
+            Self::Indonesian => "Bahasa Indonesia",
+            Self::Thai => "ไทย",
+            Self::Vietnamese => "Tiếng Việt",
+            Self::Dutch => "Nederlands",
+            Self::Polish => "Polski",
+        }
+    }
+
+    fn from_code(code: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|lang| lang.code().eq_ignore_ascii_case(code))
+    }
+
     #[cfg(any(windows, test))]
     fn from_lang_id(id: u16) -> Self {
-        // The low ten bits are the primary language, independent of region/script.
-        if id & 0x03ff == 0x04 {
-            Self::Chinese
-        } else {
-            Self::English
+        match id & 0x03ff {
+            0x01 => Self::Arabic,
+            0x04 => match id {
+                0x0404 | 0x0c04 | 0x1404 | 0x7c04 => Self::TraditionalChinese,
+                _ => Self::Chinese,
+            },
+            0x07 => Self::German,
+            0x09 => Self::English,
+            0x0a => Self::Spanish,
+            0x0c => Self::French,
+            0x10 => Self::Italian,
+            0x11 => Self::Japanese,
+            0x12 => Self::Korean,
+            0x13 => Self::Dutch,
+            0x15 => Self::Polish,
+            0x16 => Self::Portuguese,
+            0x19 => Self::Russian,
+            0x1e => Self::Thai,
+            0x21 => Self::Indonesian,
+            0x2a => Self::Vietnamese,
+            0x39 => Self::Hindi,
+            _ => Self::English,
         }
     }
+
+    #[cfg(any(unix, test))]
+    fn from_locale(locale: &str) -> Self {
+        let mut parts = locale.split(['-', '_', '.', '@']).map(str::to_ascii_lowercase);
+        let Some(primary) = parts.next() else {
+            return Self::English;
+        };
+        match primary.as_str() {
+            "zh" => {
+                if parts.any(|p| matches!(p.as_str(), "hant" | "tw" | "hk" | "mo")) {
+                    Self::TraditionalChinese
+                } else {
+                    Self::Chinese
+                }
+            }
+            "en" => Self::English,
+            "ja" => Self::Japanese,
+            "ko" => Self::Korean,
+            "de" => Self::German,
+            "es" => Self::Spanish,
+            "fr" => Self::French,
+            "pt" => Self::Portuguese,
+            "it" => Self::Italian,
+            "ru" => Self::Russian,
+            "ar" => Self::Arabic,
+            "hi" => Self::Hindi,
+            "id" | "in" => Self::Indonesian,
+            "th" => Self::Thai,
+            "vi" => Self::Vietnamese,
+            "nl" => Self::Dutch,
+            "pl" => Self::Polish,
+            _ => Self::English,
+        }
+    }
+
     #[cfg(unix)]
     pub fn system() -> Self {
-        if sys_locale::get_locale().is_some_and(|s| {
-            s.split(['-', '_'])
-                .next()
-                .is_some_and(|lang| lang.eq_ignore_ascii_case("zh"))
-        }) {
-            Self::Chinese
-        } else {
-            Self::English
-        }
+        sys_locale::get_locale()
+            .map(|s| Self::from_locale(&s))
+            .unwrap_or(Self::English)
     }
+
     #[cfg(windows)]
     pub fn system() -> Self {
         Self::from_lang_id(unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() })
     }
+
     fn load(dir: &Path) -> Self {
-        match fs::read_to_string(dir.join(FILE))
-            .unwrap_or_default()
-            .trim()
-        {
-            "zh-CN" => Self::Chinese,
-            "en" => Self::English,
-            _ => Self::system(),
-        }
+        let saved = fs::read_to_string(dir.join(FILE)).unwrap_or_default();
+        Self::from_code(saved.trim()).unwrap_or_else(Self::system)
     }
+
     pub fn init(dir: &Path) {
         LANGUAGE.store(Self::load(dir) as u8, Ordering::Relaxed)
     }
+
     fn save(self, dir: &Path) -> anyhow::Result<()> {
         let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
         tmp.write_all(self.code().as_bytes())?;
         tmp.persist(dir.join(FILE))?;
         Ok(())
     }
+
     pub fn select(self, dir: &Path) -> anyhow::Result<()> {
         self.save(dir)?;
         LANGUAGE.store(self as u8, Ordering::Relaxed);
         Ok(())
     }
+
+    fn pack(self) -> &'static Pack {
+        match self {
+            Self::English => &en::PACK,
+            Self::Chinese => &zh_cn::PACK,
+            Self::TraditionalChinese => &zh_tw::PACK,
+            Self::Japanese => &ja::PACK,
+            Self::Korean => &ko::PACK,
+            Self::German => &de::PACK,
+            Self::Spanish => &es::PACK,
+            Self::French => &fr::PACK,
+            Self::Portuguese => &pt::PACK,
+            Self::Italian => &it::PACK,
+            Self::Russian => &ru::PACK,
+            Self::Arabic => &ar::PACK,
+            Self::Hindi => &hi::PACK,
+            Self::Indonesian => &id::PACK,
+            Self::Thai => &th::PACK,
+            Self::Vietnamese => &vi::PACK,
+            Self::Dutch => &nl::PACK,
+            Self::Polish => &pl::PACK,
+        }
+    }
 }
 
-macro_rules! messages {
-    ($($(#[$meta:meta])* $key:ident => $en:literal, $zh:literal;)*) => {$(
+fn render(template: &str, args: &[(&str, String)]) -> String {
+    let mut out = String::with_capacity(template.len() + 24);
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else {
+            out.push('{');
+            out.push_str(after);
+            return out;
+        };
+        let key = &after[..close];
+        if let Some((_, val)) = args.iter().find(|(k, _)| *k == key) {
+            out.push_str(val);
+        } else {
+            out.push('{');
+            out.push_str(key);
+            out.push('}');
+        }
+        rest = &after[close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[allow(dead_code)] // Platform-specific fields are used across Windows, Linux and macOS targets.
+pub(super) struct Pack {
+    // Unix / FUSE specific
+    pub vault_error: &'static str,
+    pub cipher_error: &'static str,
+    pub close_files: &'static str,
+    pub mount_hint: &'static str,
+    pub smb_unix: &'static str,
+    pub fuse_linux: &'static str,
+    pub fuse_macos: &'static str,
+
+    // Updates
+    pub auto_check: &'static str,
+    pub update_help: &'static str,
+    pub check_now: &'static str,
+    pub checking: &'static str,
+    pub up_to_date: &'static str,
+    pub download_install: &'static str,
+    pub install_restart: &'static str,
+    pub update_title: &'static str,
+    pub update_body: &'static str,
+    pub update_confirm: &'static str,
+    pub update_unsupported: &'static str,
+    pub update_missing_asset: &'static str,
+    pub update_missing_checksum: &'static str,
+    pub update_invalid_url: &'static str,
+    pub update_too_large: &'static str,
+    pub update_checksum_failed: &'static str,
+    pub update_io_failed: &'static str,
+    pub update_folder_readonly: &'static str,
+    pub update_install_failed: &'static str,
+    pub view_release: &'static str,
+    pub later: &'static str,
+    pub repository: &'static str,
+    pub update_limited: &'static str,
+    pub update_network: &'static str,
+    pub update_invalid: &'static str,
+    pub link_failed: &'static str,
+
+    // Common & navigation
+    pub local_share: &'static str,
+    pub language: &'static str,
+    pub language_saved: &'static str,
+    pub quit_title: &'static str,
+    pub quit_body_win: &'static str,
+    pub quit_body_unix: &'static str,
+    pub quit_confirm: &'static str,
+    pub disconnect_title: &'static str,
+    pub disconnect_body_win: &'static str,
+    pub disconnect_body_unix: &'static str,
+    pub disconnect_all: &'static str,
+    pub remove_title: &'static str,
+    pub remove_profile: &'static str,
+    pub cancel: &'static str,
+    pub workspace: &'static str,
+    pub tools: &'static str,
+    pub new_share: &'static str,
+    pub quick_add: &'static str,
+    pub dav_description: &'static str,
+    pub smb_description: &'static str,
+    pub ftp_description: &'static str,
+    pub sftp_description: &'static str,
+    pub share_description: &'static str,
+    pub saved: &'static str,
+    pub search: &'static str,
+    pub empty: &'static str,
+    pub no_match: &'static str,
+    pub empty_hint: &'static str,
+    pub search_hint: &'static str,
+    pub busy: &'static str,
+    pub sharing: &'static str,
+    pub mounted: &'static str,
+    pub start_failed: &'static str,
+    pub offline: &'static str,
+    pub read_only: &'static str,
+    pub read_write: &'static str,
+    pub auto_suffix: &'static str,
+    pub copy_url: &'static str,
+    pub open: &'static str,
+    pub stop: &'static str,
+    pub unmount: &'static str,
+    pub edit: &'static str,
+    pub remove: &'static str,
+    pub share: &'static str,
+    pub mount: &'static str,
+    pub settings: &'static str,
+    pub quit: &'static str,
+
+    // Settings
+    pub startup: &'static str,
+    pub startup_help_win: &'static str,
+    pub startup_help_unix: &'static str,
+    pub tray_help: &'static str,
+    pub tray_missing: &'static str,
+    pub local_data: &'static str,
+    pub data_help_win: &'static str,
+    pub data_help_macos: &'static str,
+    pub data_help_linux: &'static str,
+    pub use_keyring: &'static str,
+    pub keyring_help: &'static str,
+    pub local_key_help: &'static str,
+    pub local_key_error: &'static str,
+    pub open_data: &'static str,
+    pub logs: &'static str,
+    pub clear: &'static str,
+    pub log_help: &'static str,
+    pub no_events: &'static str,
+    pub stopping: &'static str,
+
+    // Editor form
+    pub loopback: &'static str,
+    pub port_range: &'static str,
+    pub select_ip_again: &'static str,
+    pub back: &'static str,
+    pub new: &'static str,
+    pub dav_help: &'static str,
+    pub share_help: &'static str,
+    pub ftp_help: &'static str,
+    pub sftp_help: &'static str,
+    pub smb_help: &'static str,
+    pub smb_compat_help: &'static str,
+    pub connection_name: &'static str,
+    pub project_example: &'static str,
+    pub nas_example: &'static str,
+    pub drive_win: &'static str,
+    pub drive_unix: &'static str,
+    pub listen: &'static str,
+    pub dav_url: &'static str,
+    pub server: &'static str,
+    pub host_hint: &'static str,
+    pub port: &'static str,
+    pub auto_port: &'static str,
+    pub folder: &'static str,
+    pub smb_path: &'static str,
+    pub remote_path: &'static str,
+    pub choose_folder: &'static str,
+    pub default_path: &'static str,
+    pub browse: &'static str,
+    pub domain: &'static str,
+    pub domain_example: &'static str,
+    pub username: &'static str,
+    pub dav_anonymous: &'static str,
+    pub ftp_anonymous: &'static str,
+    pub private_key: &'static str,
+    pub choose_key: &'static str,
+    pub key_passphrase: &'static str,
+    pub host_key: &'static str,
+    pub host_key_unset: &'static str,
+    pub reset_host_key: &'static str,
+    pub host_key_cleared: &'static str,
+    pub password: &'static str,
+    pub password_hint: &'static str,
+    pub reveal: &'static str,
+    pub auto_connect: &'static str,
+    pub compatibility: &'static str,
+    pub ftps: &'static str,
+    pub check: &'static str,
+    pub test: &'static str,
+    pub save: &'static str,
+    pub save_share: &'static str,
+    pub save_mount: &'static str,
+    pub share_ok: &'static str,
+    pub connection_ok: &'static str,
+
+    // Sections & actions
+    pub all: &'static str,
+    pub mounts_win: &'static str,
+    pub mounts_unix: &'static str,
+    pub shares: &'static str,
+    pub started: &'static str,
+    pub removed: &'static str,
+    pub disconnect_first: &'static str,
+    pub name_taken: &'static str,
+    pub drive_assigned_win: &'static str,
+    pub drive_assigned_unix: &'static str,
+    pub address_assigned: &'static str,
+    pub stop_share: &'static str,
+    pub start_share: &'static str,
+    pub ended: &'static str,
+    pub wait_to_quit: &'static str,
+    pub startup_on: &'static str,
+    pub startup_off: &'static str,
+    pub finish_edit: &'static str,
+    pub copied: &'static str,
+    pub clipboard_error: &'static str,
+    pub path_encoding: &'static str,
+    pub path_long: &'static str,
+    pub startup_update: &'static str,
+    pub show: &'static str,
+    pub no_connections: &'static str,
+    pub failed: &'static str,
+    pub unmount_drive_win: &'static str,
+    pub unmount_drive_unix: &'static str,
+    pub open_folder: &'static str,
+    pub copy_share: &'static str,
+    pub edit_connection: &'static str,
+
+    // Errors & validation
+    pub lock_failed: &'static str,
+    pub profiles_error: &'static str,
+    pub full_url: &'static str,
+    pub invalid_url: &'static str,
+    pub invalid_port: &'static str,
+    pub bad_port: &'static str,
+    pub name_required: &'static str,
+    pub control_chars: &'static str,
+    pub drive_required_win: &'static str,
+    pub drive_required_unix: &'static str,
+    pub user_required: &'static str,
+    pub host_required: &'static str,
+    pub invalid_path: &'static str,
+    pub smb_browse: &'static str,
+    pub smb_root_help: &'static str,
+    pub smb_list_failed: &'static str,
+    pub smb_root_locked: &'static str,
+    pub range_unsupported: &'static str,
+    pub ftp_user_required: &'static str,
+    pub local_ip: &'static str,
+    pub folder_required: &'static str,
+    pub share_user: &'static str,
+    pub share_password: &'static str,
+    pub data_missing: &'static str,
+    pub folder_missing: &'static str,
+    pub port_busy: &'static str,
+    pub drive_busy: &'static str,
+    pub read_remote: &'static str,
+    pub drive_taken_win: &'static str,
+    pub drive_taken_unix: &'static str,
+    pub unmount_error_win: &'static str,
+    pub unmount_error_unix: &'static str,
+    pub cloud_error: &'static str,
+    pub no_links: &'static str,
+    pub invalid_name: &'static str,
+    pub case_conflict: &'static str,
+    pub id_error: &'static str,
+    pub move_root: &'static str,
+    pub delete_root: &'static str,
+    pub type_changed: &'static str,
+    pub system_missing: &'static str,
+    pub acl_error: &'static str,
+    pub unsynced: &'static str,
+    pub smb_account: &'static str,
+    pub share_unavailable: &'static str,
+    pub not_remote: &'static str,
+    pub unsupported_name: &'static str,
+    pub dav_xml: &'static str,
+    pub file_size: &'static str,
+    pub missing_range: &'static str,
+    pub wrong_offset: &'static str,
+    pub changed: &'static str,
+    pub not_dir: &'static str,
+    pub not_file: &'static str,
+    pub disk_share: &'static str,
+    pub ftp_connect: &'static str,
+    pub ftp_list: &'static str,
+    pub sftp_user_required: &'static str,
+    pub key_path_invalid: &'static str,
+    pub sftp_key_read: &'static str,
+    pub sftp_key_encrypted: &'static str,
+    pub sftp_key_invalid: &'static str,
+    pub sftp_auth_failed: &'static str,
+    pub sftp_connect: &'static str,
+    pub sftp_host_store: &'static str,
+    pub sftp_host_key_rejected: &'static str,
+
+    // Formatted templates
+    pub sftp_host_key_changed: &'static str,
+    pub update_available: &'static str,
+    pub update_http: &'static str,
+    pub update_download_http: &'static str,
+    pub downloading_percent: &'static str,
+    pub downloading_bytes: &'static str,
+    pub update_ready: &'static str,
+    pub update_save_failed: &'static str,
+    pub language_error: &'static str,
+    pub form_title: &'static str,
+    pub remove_body: &'static str,
+    pub counts: &'static str,
+    pub check_failed: &'static str,
+    pub tray_unavailable: &'static str,
+    pub save_failed: &'static str,
+    pub saved_name: &'static str,
+    pub pending: &'static str,
+    pub success: &'static str,
+    pub failure: &'static str,
+    pub tray_error: &'static str,
+    pub port_number: &'static str,
+    pub startup_error: &'static str,
+    pub tooltip: &'static str,
+    pub map_error: &'static str,
+    pub not_empty: &'static str,
+    pub check_dir: &'static str,
+    pub check_file: &'static str,
+    pub close_file: &'static str,
+    pub fetch_error: &'static str,
+    pub upload_error: &'static str,
+    pub sync_error: &'static str,
+    pub smb_error: &'static str,
+    pub smb_status: &'static str,
+    pub smb_stop: &'static str,
+    pub dav_http: &'static str,
+}
+
+macro_rules! plain {
+    ($($(#[$meta:meta])* $name:ident => $field:ident;)*) => {$(
         $(#[$meta])*
-        pub fn $key()->&'static str {
-            match Language::current(){
-                Language::English=>$en,
-                Language::Chinese=>$zh,
-            }
+        pub fn $name() -> &'static str {
+            Language::current().pack().$field
         }
     )*};
 }
-macro_rules! formatted {
-    ($($key:ident($($arg:ident),+) => $en:literal, $zh:literal;)*) => {$(
-        pub fn $key($($arg:impl Display),+)->String{
-            match Language::current(){
-                Language::English=>format!($en, $($arg=$arg),+),
-                Language::Chinese=>format!($zh, $($arg=$arg),+),
-            }
+
+macro_rules! tmpl {
+    ($($name:ident($($arg:ident),+) => [$($fmt:tt)*];)*) => {$(
+        pub fn $name($($arg: impl Display),+) -> String {
+            render(Language::current().pack().$name, &[$($fmt)*])
         }
     )*};
 }
 
 #[cfg(unix)]
-messages! {
-    vault_error => "Unlock your system keyring to read or save connections.", "请解锁系统钥匙串后读取或保存连接。";
-    cipher_error => "Invalid encryption key or damaged connection settings.", "加密密钥不匹配或连接配置已损坏。";
-    close_files => "Close open files before unmounting.", "卸载前请先关闭已打开的文件。";
-    mount_hint => "Choose an empty folder", "选择一个空目录";
-    smb_unix => "Uses the built-in SMB client and reads files on demand.", "使用内置 SMB 客户端，按需读取文件。";
+plain! {
+    vault_error => vault_error;
+    cipher_error => cipher_error;
+    close_files => close_files;
+    mount_hint => mount_hint;
+    smb_unix => smb_unix;
 }
 #[cfg(target_os = "linux")]
-messages! { fuse_error => "Check FUSE 3, fusermount3 and /dev/fuse permissions.", "请检查 FUSE 3、fusermount3 和 /dev/fuse 权限。"; }
+plain! { fuse_error => fuse_linux; }
 #[cfg(target_os = "macos")]
-messages! { fuse_error => "Install and enable macFUSE to mount remote folders.", "请安装并启用 macFUSE 后挂载远程目录。"; }
-messages! {
-    auto_check => "Check for updates at startup", "启动时自动检查更新";
-    update_help => "Check GitHub for stable releases. Downloads are manual.", "在后台检查 GitHub 正式版，不会自动下载安装。";
-    check_now => "Check now", "检查更新";
-    checking => "Checking GitHub…", "正在检查更新…";
-    up_to_date => "No newer version found", "未发现新版本";
-    view_release => "View release", "查看新版";
-    later => "Later", "稍后";
-    repository => "GitHub repository", "GitHub 仓库";
-    update_limited => "GitHub rate limit reached. Try again later.", "GitHub 请求次数已达上限，请稍后再试。";
-    update_network => "Could not reach GitHub. Check your network.", "无法连接 GitHub，请检查网络。";
-    update_invalid => "GitHub returned invalid release data.", "无法解析 GitHub 版本信息。";
-    link_failed => "Could not open the default browser.", "无法打开默认浏览器。";
-    local_share => "Local share", "本地分享";
-    language => "Language", "界面语言";
-    language_saved => "Language changed to English.", "已切换为简体中文。";
-    quit_title => "Quit RLink?", "退出 RLink？";
+plain! { fuse_error => fuse_macos; }
+
+plain! {
+    auto_check => auto_check;
+    update_help => update_help;
+    check_now => check_now;
+    checking => checking;
+    up_to_date => up_to_date;
+    download_install => download_install;
+    install_restart => install_restart;
+    update_title => update_title;
+    update_body => update_body;
+    update_confirm => update_confirm;
+    update_unsupported => update_unsupported;
+    update_missing_asset => update_missing_asset;
+    update_missing_checksum => update_missing_checksum;
+    update_invalid_url => update_invalid_url;
+    update_too_large => update_too_large;
+    update_checksum_failed => update_checksum_failed;
+    update_io_failed => update_io_failed;
+    update_folder_readonly => update_folder_readonly;
+    update_install_failed => update_install_failed;
+    view_release => view_release;
+    later => later;
+    repository => repository;
+    update_limited => update_limited;
+    update_network => update_network;
+    update_invalid => update_invalid;
+    link_failed => link_failed;
+    local_share => local_share;
+    language => language;
+    language_saved => language_saved;
+    quit_title => quit_title;
     #[cfg(windows)]
-    quit_body => "Save and close remote files first. RLink will unmount all drives, then stop sharing.", "将先卸载所有盘符，再停止分享。请先保存并关闭远程文件。";
+    quit_body => quit_body_win;
     #[cfg(unix)]
-    quit_body => "Save and close remote files first. RLink will unmount all folders and stop sharing.", "将先卸载所有挂载目录，再停止分享。请先保存并关闭远程文件。";
-    quit_confirm => "Disconnect and quit", "断开并退出";
-    disconnect_title => "Disconnect everything?", "断开所有连接？";
+    quit_body => quit_body_unix;
+    quit_confirm => quit_confirm;
+    disconnect_title => disconnect_title;
     #[cfg(windows)]
-    disconnect_body => "Save and close remote files first. This will unmount all drives and stop sharing.", "将卸载所有盘符并停止分享。请先保存并关闭远程文件。";
+    disconnect_body => disconnect_body_win;
     #[cfg(unix)]
-    disconnect_body => "Close remote files first. All mounts and shares will stop.", "将卸载所有挂载目录并停止分享。请先保存并关闭远程文件。";
-    disconnect_all => "Disconnect all", "全部断开";
-    remove_title => "Remove connection?", "移除连接？";
-    remove_profile => "Remove connection", "移除配置";
-    cancel => "Cancel", "取消";
-    workspace => "Workspace", "工作区";
-    tools => "Tools", "工具";
-    new_share => "New share", "新建分享";
-    quick_add => "Quick add", "快速添加";
-    dav_description => "Cloud storage", "云盘与网络存储";
-    smb_description => "Network shares", "局域网共享";
-    ftp_description => "File servers", "文件传输服务";
-    share_description => "Share via WebDAV", "通过 WebDAV 分享";
-    saved => "Saved connections", "已保存的连接";
-    search => "Search by name or address", "搜索名称或地址";
-    empty => "No saved connections", "还没有保存的连接";
-    no_match => "No matching connections", "未找到匹配的连接";
-    empty_hint => "Choose a protocol above to mount a drive or share a folder.", "选择上方协议，挂载远程目录或分享本地文件夹";
-    search_hint => "Try another name or address.", "请尝试其他名称或地址";
-    busy => "Working", "处理中";
-    sharing => "Sharing", "分享中";
-    mounted => "Mounted", "已挂载";
-    start_failed => "Failed to start", "启动失败";
-    offline => "Disconnected", "未连接";
-    read_only => "Read only", "只读";
-    read_write => "Read and write", "读写";
-    auto_suffix => "   ·   Auto start", "   ·   自动启动";
-    copy_url => "Copy URL", "复制地址";
-    open => "Open", "打开";
-    stop => "Stop", "停止";
-    unmount => "Unmount", "卸载";
-    edit => "Edit", "编辑";
-    remove => "Remove", "移除";
-    share => "Share", "分享";
-    mount => "Mount", "挂载";
-    settings => "Settings", "设置";
-    quit => "Quit RLink", "退出 RLink";
-    startup => "Start at sign-in", "开机自启动";
+    disconnect_body => disconnect_body_unix;
+    disconnect_all => disconnect_all;
+    remove_title => remove_title;
+    remove_profile => remove_profile;
+    cancel => cancel;
+    workspace => workspace;
+    tools => tools;
+    new_share => new_share;
+    quick_add => quick_add;
+    dav_description => dav_description;
+    smb_description => smb_description;
+    ftp_description => ftp_description;
+    sftp_description => sftp_description;
+    share_description => share_description;
+    saved => saved;
+    search => search;
+    empty => empty;
+    no_match => no_match;
+    empty_hint => empty_hint;
+    search_hint => search_hint;
+    busy => busy;
+    sharing => sharing;
+    mounted => mounted;
+    start_failed => start_failed;
+    offline => offline;
+    read_only => read_only;
+    read_write => read_write;
+    auto_suffix => auto_suffix;
+    copy_url => copy_url;
+    open => open;
+    stop => stop;
+    unmount => unmount;
+    edit => edit;
+    remove => remove;
+    share => share;
+    mount => mount;
+    settings => settings;
+    quit => quit;
+    startup => startup;
     #[cfg(windows)]
-    startup_help => "Launch in the tray and connect items marked “Start with RLink”.", "登录 Windows 后在系统托盘运行，自动连接已勾选「随 RLink 启动」的项目。";
+    startup_help => startup_help_win;
     #[cfg(unix)]
-    startup_help => "Launch in the tray at sign-in and reconnect automatically.", "登录后在系统托盘运行，自动连接已勾选「随 RLink 启动」的项目。";
-    tray_help => "Close to tray to keep connections active. Click the icon to reopen or right-click for options.", "关闭窗口后挂载和分享继续运行。单击托盘图标恢复窗口，右键管理连接或退出。";
-    tray_missing => "The tray is unavailable. Closing the window will prompt you to quit.", "系统托盘不可用，关闭窗口将请求退出。";
-    local_data => "Local data", "本地数据";
+    startup_help => startup_help_unix;
+    tray_help => tray_help;
+    tray_missing => tray_missing;
+    local_data => local_data;
     #[cfg(windows)]
-    data_help => "Windows encrypts settings for your account. Wait for uploads to finish before unmounting.", "连接配置由 Windows 当前账户加密保存。请在文件上传完成后再卸载。";
+    data_help => data_help_win;
     #[cfg(target_os = "macos")]
-    data_help => "Connection settings are encrypted with a key from your system keyring.", "使用系统钥匙串中的密钥加密连接配置。卸载前请等待上传完成。";
+    data_help => data_help_macos;
     #[cfg(target_os = "linux")]
-    data_help => "Connection settings are encrypted. Wait for uploads before unmounting.", "连接配置已加密。卸载前请等待上传完成。";
+    data_help => data_help_linux;
     #[cfg(target_os = "linux")]
-    use_keyring => "Use system keyring", "使用系统密钥环";
+    use_keyring => use_keyring;
     #[cfg(target_os = "linux")]
-    keyring_help => "The desktop may ask you to unlock the keyring.", "密钥由系统密钥环保管，读取连接时可能需要解锁。";
+    keyring_help => keyring_help;
     #[cfg(target_os = "linux")]
-    local_key_help => "The key is stored next to the settings. Keep both files private.", "密钥与配置保存在同一目录。能读取这两个文件的程序也能解密密码。";
+    local_key_help => local_key_help;
     #[cfg(target_os = "linux")]
-    local_key_error => "Check profiles.key, its owner and permissions (0600).", "请检查 profiles.key 是否存在、归当前用户所有且权限为 0600。";
-    open_data => "Open data folder", "打开数据目录";
-    logs => "Activity log", "运行日志";
-    clear => "Clear", "清空";
-    log_help => "Shows the last 250 events from this session.", "仅保留本次运行的最近 250 条记录。";
-    no_events => "No events yet", "暂无记录";
-    stopping => "Checking uploads and disconnecting…", "正在检查上传队列并断开连接…";
-    loopback => "127.0.0.1 · This PC only", "127.0.0.1 · 仅本机";
-    port_range => "Enter a port from 1 to 65535.", "端口必须在 1 到 65535 之间";
-    select_ip_again => "Select a local address again.", "请重新选择本机地址";
-    back => "Back", "返回";
-    new => "New", "新建";
-    dav_help => "Leave the port blank to use the URL or protocol default. Files load on demand.", "端口留空时使用地址中的端口或协议默认值。支持按需读取和视频跳转。";
-    share_help => "This WebDAV share uses unencrypted HTTP. Only share on a trusted network.", "内置 WebDAV 服务，无需挂载驱动。HTTP 明文传输，请仅在可信网络分享。";
-    ftp_help => "FTP sends data in plain text. Use explicit FTPS when available.", "普通 FTP 使用明文传输。支持时建议开启显式 FTPS。";
-    smb_help => "Testing briefly maps the drive in Windows. If it fails, try compatibility mode.", "使用 Windows 原生映射。测试会临时挂载并卸载所选盘符。连接失败可开启兼容模式。";
-    smb_compat_help => "Uses the built-in SMB client and Windows Cloud Files.", "使用内置 SMB 客户端和 Windows 云文件服务。";
-    connection_name => "Connection name", "连接名称";
-    project_example => "Project files", "例如，项目资料";
-    nas_example => "Home NAS", "例如，家庭 NAS";
+    local_key_error => local_key_error;
+    open_data => open_data;
+    logs => logs;
+    clear => clear;
+    log_help => log_help;
+    no_events => no_events;
+    stopping => stopping;
+    loopback => loopback;
+    port_range => port_range;
+    select_ip_again => select_ip_again;
+    back => back;
+    new => new;
+    dav_help => dav_help;
+    share_help => share_help;
+    ftp_help => ftp_help;
+    sftp_help => sftp_help;
+    smb_help => smb_help;
+    smb_compat_help => smb_compat_help;
+    connection_name => connection_name;
+    project_example => project_example;
+    nas_example => nas_example;
     #[cfg(windows)]
-    drive => "Drive letter", "挂载盘符";
+    drive => drive_win;
     #[cfg(unix)]
-    drive => "Mount folder", "挂载目录";
-    listen => "Listen address", "监听地址";
-    dav_url => "WebDAV URL", "WebDAV 地址";
-    server => "Server", "服务器地址";
-    host_hint => "Hostname or IPv4 address", "主机名或 IPv4 地址";
-    port => "Port", "端口";
-    auto_port => "Auto · 80 / 443", "自动 · 80 / 443";
-    folder => "Local folder", "本地文件夹";
-    smb_path => "Share / subfolder (optional)", "共享名 / 子目录（可选）";
-    remote_path => "Remote folder", "远程目录";
-    choose_folder => "Choose a folder", "选择本地文件夹";
-    default_path => "Leave blank for the login folder", "留空使用登录目录";
-    browse => "Browse", "浏览";
-    domain => "Domain (optional)", "域（可选）";
-    domain_example => "WORKGROUP", "例如，WORKGROUP";
-    username => "Username", "用户名";
-    dav_anonymous => "Leave blank for anonymous access", "匿名访问可留空";
-    ftp_anonymous => "Use anonymous for guest access", "匿名登录填 anonymous";
-    password => "Password", "密码";
-    password_hint => "Enter a share password", "请输入分享密码";
-    reveal => "Show or hide password", "显示或隐藏密码";
-    auto_connect => "Start with RLink", "随 RLink 启动";
-    compatibility => "Compatibility mode", "兼容模式";
-    ftps => "Explicit FTPS", "显式 FTPS";
-    check => "Check settings", "检查配置";
-    test => "Test connection", "测试连接";
-    save => "Save only", "仅保存";
-    save_share => "Save and share", "保存并分享";
-    save_mount => "Save and mount", "保存并挂载";
-    share_ok => "Folder accessible and port available.", "目录可访问，端口可用";
-    connection_ok => "Connected. The folder is accessible.", "连接成功，目录可访问";
-    all => "All connections", "全部连接";
+    drive => drive_unix;
+    listen => listen;
+    dav_url => dav_url;
+    server => server;
+    host_hint => host_hint;
+    port => port;
+    auto_port => auto_port;
+    folder => folder;
+    smb_path => smb_path;
+    remote_path => remote_path;
+    choose_folder => choose_folder;
+    default_path => default_path;
+    browse => browse;
+    domain => domain;
+    domain_example => domain_example;
+    username => username;
+    dav_anonymous => dav_anonymous;
+    ftp_anonymous => ftp_anonymous;
+    private_key => private_key;
+    choose_key => choose_key;
+    key_passphrase => key_passphrase;
+    host_key => host_key;
+    host_key_unset => host_key_unset;
+    reset_host_key => reset_host_key;
+    host_key_cleared => host_key_cleared;
+    password => password;
+    password_hint => password_hint;
+    reveal => reveal;
+    auto_connect => auto_connect;
+    compatibility => compatibility;
+    ftps => ftps;
+    check => check;
+    test => test;
+    save => save;
+    save_share => save_share;
+    save_mount => save_mount;
+    share_ok => share_ok;
+    connection_ok => connection_ok;
+    all => all;
     #[cfg(windows)]
-    mounts => "Drives", "远程挂载";
+    mounts => mounts_win;
     #[cfg(unix)]
-    mounts => "Mounts", "远程挂载";
-    shares => "Shares", "本地分享";
-    started => "RLink started", "RLink 已启动";
-    removed => "Connection removed", "已移除连接";
-    disconnect_first => "Disconnect first.", "请先断开连接";
-    name_taken => "This connection name is already in use.", "已有同名连接";
+    mounts => mounts_unix;
+    shares => shares;
+    started => started;
+    removed => removed;
+    disconnect_first => disconnect_first;
+    name_taken => name_taken;
     #[cfg(windows)]
-    drive_assigned => "Another connection uses this drive letter.", "盘符已分配给其他连接";
+    drive_assigned => drive_assigned_win;
     #[cfg(unix)]
-    drive_assigned => "Mount folders must not overlap.", "挂载目录不能重复或相互嵌套。";
-    address_assigned => "Another share uses this address and port.", "该地址和端口已分配给其他分享";
-    stop_share => "Stop sharing", "停止分享";
-    start_share => "Start sharing", "启动分享";
-    ended => "Connection ended", "连接已结束";
-    wait_to_quit => "Wait for the current operation to finish before quitting.", "操作进行中，请稍后退出";
-    startup_on => "Start at sign-in enabled", "已开启开机自启动";
-    startup_off => "Start at sign-in disabled", "已关闭开机自启动";
-    finish_edit => "Finish editing first.", "请先完成编辑";
-    copied => "WebDAV URL copied", "已复制 WebDAV 地址";
-    clipboard_error => "Clipboard unavailable", "剪贴板不可用";
-    path_encoding => "The application path contains invalid characters.", "程序路径无法编码";
-    path_long => "Move RLink to a shorter path before enabling startup.", "程序路径太长，请移到较短的目录再开启自启动";
-    startup_update => "Could not change the sign-in setting.", "无法更新开机自启动设置";
-    show => "Show RLink", "显示主窗口";
-    no_connections => "No saved connections", "暂无已保存的连接";
-    failed => "Connection failed", "连接失败";
+    drive_assigned => drive_assigned_unix;
+    address_assigned => address_assigned;
+    stop_share => stop_share;
+    start_share => start_share;
+    ended => ended;
+    wait_to_quit => wait_to_quit;
+    startup_on => startup_on;
+    startup_off => startup_off;
+    finish_edit => finish_edit;
+    copied => copied;
+    clipboard_error => clipboard_error;
+    path_encoding => path_encoding;
+    path_long => path_long;
+    startup_update => startup_update;
+    show => show;
+    no_connections => no_connections;
+    failed => failed;
     #[cfg(windows)]
-    unmount_drive => "Unmount drive", "卸载盘符";
+    unmount_drive => unmount_drive_win;
     #[cfg(unix)]
-    unmount_drive => "Unmount", "卸载目录";
-    open_folder => "Open folder", "打开文件夹";
-    copy_share => "Copy share URL", "复制分享地址";
-    edit_connection => "Edit connection", "编辑连接";
-    lock_failed => "Could not acquire the application lock. Check if RLink is running.", "无法获取实例锁，请检查 RLink 是否已启动";
-    profiles_error => "Could not read the encrypted settings. The original file has been preserved.", "无法读取加密配置，原文件已保留";
-    full_url => "Enter a full WebDAV URL such as https://nas.example/dav/", "请输入完整的 WebDAV 地址，例如 https://nas.example/dav/";
-    invalid_url => "Use HTTP or HTTPS without query strings or fragments. Enter credentials separately.", "请使用 HTTP 或 HTTPS 地址，账号和密码请单独填写，不支持查询参数和片段";
-    invalid_port => "Could not set the WebDAV port.", "无法设置 WebDAV 端口";
-    bad_port => "Port must be between 1 and 65535.", "端口范围为 1 – 65535";
-    name_required => "Enter a connection name.", "请填写名称";
-    control_chars => "Line breaks and control characters are not allowed.", "输入中不能含有换行符或控制字符";
+    unmount_drive => unmount_drive_unix;
+    open_folder => open_folder;
+    copy_share => copy_share;
+    edit_connection => edit_connection;
+    lock_failed => lock_failed;
+    profiles_error => profiles_error;
+    full_url => full_url;
+    invalid_url => invalid_url;
+    invalid_port => invalid_port;
+    bad_port => bad_port;
+    name_required => name_required;
+    control_chars => control_chars;
     #[cfg(windows)]
-    drive_required => "Select a valid drive letter.", "请选择有效盘符";
+    drive_required => drive_required_win;
     #[cfg(unix)]
-    drive_required => "Choose an absolute mount path.", "请选择绝对路径作为挂载目录。";
-    user_required => "Enter a username.", "请填写用户名";
-    host_required => "Enter a hostname or IPv4 address. Enter the port and folder separately.", "请输入主机名或 IPv4 地址，端口和目录请单独填写";
-    invalid_path => "Enter a remote folder without . or .. segments.", "请填写不含 . 或 .. 的远程目录";
-    smb_browse => "Leave blank to browse shared folders", "留空列出服务器共享目录";
-    smb_root_help => "Lists disk shares as folders. If browsing is disabled, enter a share name.", "留空时将各共享显示为文件夹。若服务器禁止枚举，请填写共享名。";
-    smb_list_failed => "Cannot list SMB shares. Enter a share name or check permissions.", "无法列出 SMB 共享，请填写共享名或检查权限。";
-    smb_root_locked => "Choose a folder inside a share. Share roots cannot be modified or moved across shares.", "请在共享内操作，不能修改共享根目录或跨共享重命名。";
-    range_unsupported => "This server ignored the seek request. Enable HTTP Range on the WebDAV server.", "服务器忽略了跳转请求，请在 WebDAV 服务器上启用 HTTP Range。";
-    ftp_user_required => "Enter a username. For anonymous FTP, use anonymous.", "请填写用户名，FTP 匿名登录可填 anonymous";
-    local_ip => "Choose a local or private IPv4 address.", "请选择本机或局域网 IPv4 地址";
-    folder_required => "Choose a local folder.", "请选择本地文件夹";
-    share_user => "Enter a username without a colon.", "分享需要用户名，且不能包含冒号";
-    share_password => "Enter a password for the share.", "请设置分享密码";
-    data_missing => "Could not locate the local data folder.", "无法定位本地数据目录";
-    folder_missing => "The local folder is missing or inaccessible.", "本地文件夹不存在或无法访问";
-    port_busy => "Address unavailable or port in use.", "地址不可用或端口已占用";
-    drive_busy => "Drive letter in use.", "盘符已占用";
-    read_remote => "Could not read the remote folder.", "无法读取远程目录";
+    drive_required => drive_required_unix;
+    user_required => user_required;
+    host_required => host_required;
+    invalid_path => invalid_path;
+    smb_browse => smb_browse;
+    smb_root_help => smb_root_help;
+    smb_list_failed => smb_list_failed;
+    smb_root_locked => smb_root_locked;
+    range_unsupported => range_unsupported;
+    ftp_user_required => ftp_user_required;
+    local_ip => local_ip;
+    folder_required => folder_required;
+    share_user => share_user;
+    share_password => share_password;
+    data_missing => data_missing;
+    folder_missing => folder_missing;
+    port_busy => port_busy;
+    drive_busy => drive_busy;
+    read_remote => read_remote;
     #[cfg(windows)]
-    drive_taken => "Drive letter in use.", "盘符已被占用";
+    drive_taken => drive_taken_win;
     #[cfg(unix)]
-    drive_taken => "Choose an empty, unused mount folder.", "请选择未占用的空目录。";
+    drive_taken => drive_taken_unix;
     #[cfg(windows)]
-    unmount_error => "Could not unmount the drive.", "卸载盘符失败";
+    unmount_error => unmount_error_win;
     #[cfg(unix)]
-    unmount_error => "Could not unmount the folder.", "卸载目录失败";
-    cloud_error => "Could not register the Cloud Files folder. Check the local NTFS volume and the CldFlt service.", "无法注册 Windows 云文件目录，请检查本地 NTFS 磁盘和 CldFlt 服务";
-    no_links => "Links and junctions cannot be synced.", "不允许同步链接或目录联接";
-    invalid_name => "Invalid filename encoding.", "文件名编码无效";
-    case_conflict => "Remote filenames differ only in case.", "远程目录含有仅大小写不同的同名文件";
-    id_error => "Could not generate a file ID.", "无法生成文件标识";
-    move_root => "Cannot move the root of a mounted drive.", "无法移动挂载根目录";
-    delete_root => "Cannot delete the root of a mounted drive.", "无法删除挂载根目录";
-    type_changed => "The file type has changed. Move the local file first.", "文件类型已更改，请先移走本地文件";
-    system_missing => "Windows system folder unavailable.", "缺少系统目录";
-    acl_error => "Could not set read-only permissions.", "无法设置只读权限";
-    unsynced => "Some changes have not synced. Close open files and try again.", "仍有未同步的改动，请关闭文件后重试";
-    smb_account => "Windows is connected with another account. Use that account or try compatibility mode.", "Windows 已使用其他账号连接到此服务器，请使用相同账号或选择兼容模式";
-    share_unavailable => "Share address or port unavailable.", "分享地址或端口不可用";
-    not_remote => "A local share cannot be used as a remote folder.", "本地分享不是远程目录";
-    unsupported_name => "Windows does not support this filename.", "Windows 不支持此文件名";
-    dav_xml => "Invalid WebDAV directory response.", "WebDAV 目录响应无效";
-    file_size => "Could not determine file size.", "无法获取文件大小";
-    missing_range => "Missing Content-Range header.", "缺少 Content-Range";
-    wrong_offset => "The server returned a different file offset.", "服务器返回的文件偏移不匹配";
-    changed => "The file has changed.", "文件已改变";
-    not_dir => "Expected an SMB folder.", "不是 SMB 目录";
-    not_file => "Expected an SMB file.", "不是 SMB 文件";
-    disk_share => "A disk share is required.", "需要磁盘共享";
-    ftp_connect => "Could not connect to the FTP server.", "无法连接 FTP 服务器";
-    ftp_list => "Could not parse the FTP directory entry.", "无法解析 FTP 目录条目";
+    unmount_error => unmount_error_unix;
+    cloud_error => cloud_error;
+    no_links => no_links;
+    invalid_name => invalid_name;
+    case_conflict => case_conflict;
+    id_error => id_error;
+    move_root => move_root;
+    delete_root => delete_root;
+    type_changed => type_changed;
+    system_missing => system_missing;
+    acl_error => acl_error;
+    unsynced => unsynced;
+    smb_account => smb_account;
+    share_unavailable => share_unavailable;
+    not_remote => not_remote;
+    unsupported_name => unsupported_name;
+    dav_xml => dav_xml;
+    file_size => file_size;
+    missing_range => missing_range;
+    wrong_offset => wrong_offset;
+    changed => changed;
+    not_dir => not_dir;
+    not_file => not_file;
+    disk_share => disk_share;
+    ftp_connect => ftp_connect;
+    ftp_list => ftp_list;
+    sftp_user_required => sftp_user_required;
+    key_path_invalid => key_path_invalid;
+    sftp_key_read => sftp_key_read;
+    sftp_key_encrypted => sftp_key_encrypted;
+    sftp_key_invalid => sftp_key_invalid;
+    sftp_auth_failed => sftp_auth_failed;
+    sftp_connect => sftp_connect;
+    sftp_host_store => sftp_host_store;
+    sftp_host_key_rejected => sftp_host_key_rejected;
 }
-formatted! {
-    update_available(version) => "RLink v{version} is available", "发现新版本 RLink v{version}";
-    update_http(status) => "Update check failed · HTTP {status}", "检查更新失败 · HTTP {status}";
-    update_save_failed(e) => "Could not save update preference · {e}", "保存更新设置失败 · {e}";
-    language_error(e) => "Could not save language preference · {e}", "无法保存语言设置 · {e}";
-    form_title(action,kind) => "{action} {kind}", "{action}{kind}";
-    remove_body(name) => "Remove the saved settings for “{name}”? Local and remote files will be kept.", "将移除「{name}」的保存配置，本地和远程文件将保留。";
-    counts(mounts,shares) => "Mounted drives  {mounts}    /    Active shares  {shares}", "{mounts} 个已挂载    /    {shares} 个分享中";
-    check_failed(e) => "Test failed · {e:#}", "检测失败 · {e:#}";
-    tray_unavailable(e) => "Tray unavailable · {e}", "托盘不可用 · {e}";
-    save_failed(e) => "Could not save settings · {e}", "无法保存配置 · {e}";
-    saved_name(name) => "Saved “{name}”", "已保存「{name}」";
-    pending(verb,name) => "{verb} · {name}…", "正在{verb}「{name}」";
-    success(name,verb) => "{verb} · {name} · Done", "「{name}」{verb}成功";
-    failure(name,verb,e) => "{verb} · {name} · Failed · {e:#}", "「{name}」{verb}失败 · {e:#}";
-    tray_error(e) => "Tray error · {e}", "托盘错误 · {e}";
-    port_number(port) => "Port {port}", "端口 {port}";
-    startup_error(e) => "Could not update startup settings · {e:#}", "自启动设置失败 · {e:#}";
-    tooltip(mounts,shares) => "RLink  ·  Mounted drives  {mounts}  ·  Active shares  {shares}", "RLink  ·  {mounts} 个已挂载  ·  {shares} 个分享中";
-    map_error(error) => "Could not map drive · {error}", "盘符映射失败 · {error}";
-    not_empty(path) => "Kept nonempty remote folder {path}", "远程目录非空，已保留 {path}";
-    check_dir(dir) => "Could not check folder {dir}", "检查目录 {dir} 失败";
-    check_file(path) => "Could not check file {path}", "检查文件 {path} 失败";
-    close_file(path) => "Close {path} first.", "请先关闭 {path}";
-    fetch_error(path) => "Could not fetch uncached data for {path}", "无法补全 {path} 的未缓存内容";
-    upload_error(path) => "Could not upload {path}", "上传 {path} 失败";
-    sync_error(e) => "Sync failed · {e:#}", "同步失败 · {e:#}";
-    smb_error(error) => "Windows could not connect. Try compatibility mode · {error}", "Windows SMB 连接失败，可尝试兼容模式 · {error}";
-    smb_status(error) => "Could not check drive status · {error}", "无法确认映射状态 · {error}";
-    smb_stop(error) => "Close open files before disconnecting SMB · {error}", "无法断开 Windows SMB，请先关闭文件 · {error}";
-    dav_http(status) => "WebDAV returned HTTP {status}. Check the server URL.", "WebDAV HTTP {status}，请检查服务器地址";
+
+tmpl! {
+    sftp_host_key_changed(expected, actual) => [("expected", expected.to_string()), ("actual", actual.to_string())];
+    update_available(version) => [("version", version.to_string())];
+    update_http(status) => [("status", status.to_string())];
+    update_download_http(status) => [("status", status.to_string())];
+    downloading_percent(version, percent) => [("version", version.to_string()), ("percent", percent.to_string())];
+    downloading_bytes(version, mb) => [("version", version.to_string()), ("mb", mb.to_string())];
+    update_ready(version) => [("version", version.to_string())];
+    update_save_failed(e) => [("e", e.to_string())];
+    language_error(e) => [("e", e.to_string())];
+    form_title(action, kind) => [("action", action.to_string()), ("kind", kind.to_string())];
+    remove_body(name) => [("name", name.to_string())];
+    counts(mounts, shares) => [("mounts", mounts.to_string()), ("shares", shares.to_string())];
+    check_failed(e) => [("e", format!("{e:#}"))];
+    tray_unavailable(e) => [("e", e.to_string())];
+    save_failed(e) => [("e", e.to_string())];
+    saved_name(name) => [("name", name.to_string())];
+    pending(verb, name) => [("verb", verb.to_string()), ("name", name.to_string())];
+    success(name, verb) => [("name", name.to_string()), ("verb", verb.to_string())];
+    failure(name, verb, e) => [("name", name.to_string()), ("verb", verb.to_string()), ("e", format!("{e:#}"))];
+    tray_error(e) => [("e", e.to_string())];
+    port_number(port) => [("port", port.to_string())];
+    startup_error(e) => [("e", format!("{e:#}"))];
+    tooltip(mounts, shares) => [("mounts", mounts.to_string()), ("shares", shares.to_string())];
+    map_error(error) => [("error", error.to_string())];
+    not_empty(path) => [("path", path.to_string())];
+    check_dir(dir) => [("dir", dir.to_string())];
+    check_file(path) => [("path", path.to_string())];
+    close_file(path) => [("path", path.to_string())];
+    fetch_error(path) => [("path", path.to_string())];
+    upload_error(path) => [("path", path.to_string())];
+    sync_error(e) => [("e", format!("{e:#}"))];
+    smb_error(error) => [("error", error.to_string())];
+    smb_status(error) => [("error", error.to_string())];
+    smb_stop(error) => [("error", error.to_string())];
+    dav_http(status) => [("status", status.to_string())];
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+
+    fn placeholders(s: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut rest = s;
+        while let Some(open) = rest.find('{') {
+            let after = &rest[open + 1..];
+            let close = after.find('}').expect("unclosed placeholder");
+            out.push(after[..close].to_owned());
+            rest = &after[close + 1..];
+        }
+        out.sort();
+        out
+    }
+
     #[test]
     fn windows_ui_languages() {
-        for id in [0x0804, 0x0404, 0x0c04, 0x1004, 0x1404] {
-            assert_eq!(Language::from_lang_id(id), Language::Chinese);
-        }
-        for id in [0, 0x0409, 0x0411, 0x040c] {
-            assert_eq!(Language::from_lang_id(id), Language::English);
+        let cases = [
+            (0x0804, Language::Chinese),
+            (0x1004, Language::Chinese),
+            (0x0404, Language::TraditionalChinese),
+            (0x0c04, Language::TraditionalChinese),
+            (0x1404, Language::TraditionalChinese),
+            (0x7c04, Language::TraditionalChinese),
+            (0x0411, Language::Japanese),
+            (0x0412, Language::Korean),
+            (0x0407, Language::German),
+            (0x0c0a, Language::Spanish),
+            (0x040c, Language::French),
+            (0x0416, Language::Portuguese),
+            (0x0410, Language::Italian),
+            (0x0419, Language::Russian),
+            (0x0401, Language::Arabic),
+            (0x0439, Language::Hindi),
+            (0x0421, Language::Indonesian),
+            (0x041e, Language::Thai),
+            (0x042a, Language::Vietnamese),
+            (0x0413, Language::Dutch),
+            (0x0415, Language::Polish),
+            (0x0409, Language::English),
+            (0, Language::English),
+            (0x041d, Language::English),
+        ];
+        for (id, expected) in cases {
+            assert_eq!(Language::from_lang_id(id), expected, "LCID {id:#06x}");
         }
     }
+
+    #[test]
+    fn unix_locales() {
+        let cases = [
+            ("zh_CN.UTF-8", Language::Chinese),
+            ("zh-Hans", Language::Chinese),
+            ("zh_SG", Language::Chinese),
+            ("zh_TW.UTF-8", Language::TraditionalChinese),
+            ("zh-Hant-HK", Language::TraditionalChinese),
+            ("zh_MO", Language::TraditionalChinese),
+            ("ja_JP.UTF-8", Language::Japanese),
+            ("ko-KR", Language::Korean),
+            ("de_DE.UTF-8", Language::German),
+            ("es_MX", Language::Spanish),
+            ("fr_FR.UTF-8", Language::French),
+            ("pt_BR", Language::Portuguese),
+            ("it_IT", Language::Italian),
+            ("ru_RU.UTF-8", Language::Russian),
+            ("ar_SA", Language::Arabic),
+            ("hi_IN", Language::Hindi),
+            ("id_ID", Language::Indonesian),
+            ("in_ID", Language::Indonesian),
+            ("th_TH", Language::Thai),
+            ("vi_VN", Language::Vietnamese),
+            ("nl_NL", Language::Dutch),
+            ("pl_PL", Language::Polish),
+            ("en_GB", Language::English),
+            ("C.UTF-8", Language::English),
+        ];
+        for (locale, expected) in cases {
+            assert_eq!(Language::from_locale(locale), expected, "{locale}");
+        }
+    }
+
     #[test]
     fn language_preference_round_trip() -> anyhow::Result<()> {
+        assert_eq!(Language::ALL.len(), 18);
+        let codes: BTreeSet<_> = Language::ALL.iter().map(|l| l.code()).collect();
+        assert_eq!(codes.len(), 18);
         let temp = tempfile::tempdir()?;
         let dir = temp.path();
         assert_eq!(Language::load(dir), Language::system());
-        for selection in [Language::Chinese, Language::English] {
+        for selection in Language::ALL {
+            assert!(!selection.native_name().is_empty());
             selection.save(dir)?;
             assert_eq!(Language::load(dir), selection);
         }
         fs::write(dir.join(FILE), "unknown")?;
         assert_eq!(Language::load(dir), Language::system());
         Ok(())
+    }
+
+    #[test]
+    fn render_does_not_reexpand_substituted_values() {
+        assert_eq!(render("{verb} {name}", &[("verb", "{name}".into()), ("name", "ok".into())]), "{name} ok");
+    }
+
+    #[test]
+    fn all_templates_match_english_placeholders() {
+        let base = Language::English.pack();
+        let pairs = |p: &Pack| -> Vec<(&'static str, &'static str)> {
+            vec![
+                ("sftp_host_key_changed", p.sftp_host_key_changed),
+                ("update_available", p.update_available),
+                ("update_http", p.update_http),
+                ("update_download_http", p.update_download_http),
+                ("downloading_percent", p.downloading_percent),
+                ("downloading_bytes", p.downloading_bytes),
+                ("update_ready", p.update_ready),
+                ("update_save_failed", p.update_save_failed),
+                ("language_error", p.language_error),
+                ("form_title", p.form_title),
+                ("remove_body", p.remove_body),
+                ("counts", p.counts),
+                ("check_failed", p.check_failed),
+                ("tray_unavailable", p.tray_unavailable),
+                ("save_failed", p.save_failed),
+                ("saved_name", p.saved_name),
+                ("pending", p.pending),
+                ("success", p.success),
+                ("failure", p.failure),
+                ("tray_error", p.tray_error),
+                ("port_number", p.port_number),
+                ("startup_error", p.startup_error),
+                ("tooltip", p.tooltip),
+                ("map_error", p.map_error),
+                ("not_empty", p.not_empty),
+                ("check_dir", p.check_dir),
+                ("check_file", p.check_file),
+                ("close_file", p.close_file),
+                ("fetch_error", p.fetch_error),
+                ("upload_error", p.upload_error),
+                ("sync_error", p.sync_error),
+                ("smb_error", p.smb_error),
+                ("smb_status", p.smb_status),
+                ("smb_stop", p.smb_stop),
+                ("dav_http", p.dav_http),
+            ]
+        };
+        let expected = pairs(base);
+        for lang in Language::ALL {
+            let p = lang.pack();
+            for ((key, tmpl), (_, en_tmpl)) in pairs(p).into_iter().zip(&expected) {
+                assert!(!tmpl.is_empty(), "{lang:?}.{key} is empty");
+                assert_eq!(
+                    placeholders(tmpl),
+                    placeholders(en_tmpl),
+                    "{lang:?}.{key} placeholder mismatch"
+                );
+            }
+            assert!(!p.language_saved.is_empty(), "{lang:?}.language_saved");
+            assert!(!p.mount.is_empty(), "{lang:?}.mount");
+        }
     }
 }

@@ -20,7 +20,18 @@ pub(crate) fn auth(p: &Profile) -> String {
         STANDARD.encode(format!("{}:{}", p.user, p.password))
     )
 }
+pub fn sftp_fingerprint(host: &str, port: u16) -> Option<String> {
+    let path = model::data_dir().ok()?.join("known_hosts.json");
+    remote::sftp::host_fingerprint(&path, host, port)
+}
+pub fn clear_sftp_host(host: &str, port: u16) -> Result<()> {
+    let path = model::data_dir()?.join("known_hosts.json");
+    remote::sftp::clear_host(&path, host, port)
+}
 pub fn test(p: &Profile) -> Result<()> {
+    test_with_hosts(p, None)
+}
+pub(crate) fn test_with_hosts(p: &Profile, known_hosts: Option<&Path>) -> Result<()> {
     p.validate()?;
     if p.share() {
         ensure!(Path::new(&p.path).is_dir(), lang::folder_missing());
@@ -33,7 +44,9 @@ pub fn test(p: &Profile) -> Result<()> {
         ensure!(!model::drive_used(&p.drive), lang::drive_busy());
         return Mapping::start(p)?.stop();
     }
-    remote::connect(p)?.list("").context(lang::read_remote())?;
+    remote::connect_with_hosts(p, known_hosts)?
+        .list("")
+        .context(lang::read_remote())?;
     Ok(())
 }
 pub struct Session(Backend);
@@ -48,6 +61,13 @@ impl Session {
         Self::start_in(p, model::data_dir()?.join("mounts"))
     }
     pub(crate) fn start_in(p: &Profile, cache: PathBuf) -> Result<Self> {
+        Self::start_with_hosts(p, cache, None)
+    }
+    pub(crate) fn start_with_hosts(
+        p: &Profile,
+        cache: PathBuf,
+        known_hosts: Option<PathBuf>,
+    ) -> Result<Self> {
         p.validate()?;
         if p.share() {
             test(p)?;
@@ -58,7 +78,11 @@ impl Session {
         if p.native_smb() {
             return Ok(Self(Backend::Smb(Mapping::start(p)?)));
         }
-        Ok(Self(Backend::Mount(Box::new(Mount::start(p, cache)?))))
+        Ok(Self(Backend::Mount(Box::new(Mount::start_with_hosts(
+            p,
+            cache,
+            known_hosts.as_deref(),
+        )?))))
     }
     pub fn take_error(&self) -> Option<String> {
         match &self.0 {

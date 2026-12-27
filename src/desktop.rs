@@ -33,6 +33,50 @@ pub enum Action {
     Copy(u64),
     Edit(u64),
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InstallTarget {
+    #[cfg(windows)]
+    Msi,
+    #[cfg(windows)]
+    Portable(std::path::PathBuf),
+    #[cfg(target_os = "linux")]
+    AppImage(std::path::PathBuf),
+    #[cfg(target_os = "linux")]
+    Deb,
+    #[cfg(target_os = "linux")]
+    Rpm,
+    #[cfg(target_os = "macos")]
+    AppBundle(std::path::PathBuf),
+}
+
+impl InstallTarget {
+    pub fn asset_name(&self, version: &semver::Version) -> Result<String> {
+        let name = match self {
+            #[cfg(windows)]
+            Self::Msi => format!("RLink-{version}-x64.msi"),
+            #[cfg(windows)]
+            Self::Portable(_) => "RLink.exe".into(),
+            #[cfg(target_os = "linux")]
+            Self::AppImage(_) => format!("RLink-{version}-linux-x86_64.AppImage"),
+            #[cfg(target_os = "linux")]
+            Self::Deb => format!("RLink-{version}-linux-amd64.deb"),
+            #[cfg(target_os = "linux")]
+            Self::Rpm => format!("RLink-{version}-linux-x86_64.rpm"),
+            #[cfg(target_os = "macos")]
+            Self::AppBundle(_) if cfg!(target_arch = "aarch64") => {
+                format!("RLink-{version}-macos-arm64.dmg")
+            }
+            #[cfg(target_os = "macos")]
+            Self::AppBundle(_) if cfg!(target_arch = "x86_64") => {
+                format!("RLink-{version}-macos-x86_64.dmg")
+            }
+            #[cfg(target_os = "macos")]
+            Self::AppBundle(_) => anyhow::bail!(lang::update_unsupported()),
+        };
+        Ok(name)
+    }
+}
 #[cfg(not(target_os = "linux"))]
 impl Action {
     fn parse(id: &str) -> Option<Self> {

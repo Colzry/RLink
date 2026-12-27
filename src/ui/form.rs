@@ -7,6 +7,8 @@ pub(super) struct Form {
     #[cfg(windows)]
     drives: Vec<(String, String)>,
     addresses: Vec<(String, String)>,
+    host_key_lookup: (String, u16),
+    host_key_fp: Option<String>,
     reveal: bool,
     testing: bool,
 }
@@ -56,15 +58,37 @@ impl Form {
                 )
             })
             .collect();
+        let host_key_lookup = if p.kind == Kind::Sftp {
+            (p.host.trim().to_owned(), p.port)
+        } else {
+            (String::new(), 0)
+        };
+        let host_key_fp = if p.kind == Kind::Sftp && !host_key_lookup.0.is_empty() && p.port > 0 {
+            engine::sftp_fingerprint(&host_key_lookup.0, p.port)
+        } else {
+            None
+        };
         Self {
             p,
             #[cfg(windows)]
             drives,
             addresses,
+            host_key_lookup,
+            host_key_fp,
             port,
             reveal: false,
             testing: false,
         }
+    }
+    pub(super) fn refresh_host_key(&mut self) {
+        let host = self.p.host.trim().to_owned();
+        let port = self.port.trim().parse::<u16>().unwrap_or(0);
+        self.host_key_lookup = (host.clone(), port);
+        self.host_key_fp = if self.p.kind == Kind::Sftp && !host.is_empty() && port > 0 {
+            engine::sftp_fingerprint(&host, port)
+        } else {
+            None
+        };
     }
     pub fn read(&self) -> Result<Profile> {
         let mut p = self.p.clone();
@@ -74,6 +98,7 @@ impl Form {
             &mut p.domain,
             &mut p.path,
             &mut p.user,
+            &mut p.key_path,
         ] {
             *s = s.trim().to_owned()
         }
@@ -106,8 +131,10 @@ impl Workspace {
         let share = p.share();
         let dav = p.kind == Kind::Dav;
         let smb = p.kind == Kind::Smb;
+        let sftp = p.kind == Kind::Sftp;
         let mut cancel = false;
         let mut test = false;
+        let mut clear_host_key = false;
         let mut save = None;
         ui.row().w_fill().items_center().gap(12).children(|ui| {
             cancel = ui
@@ -130,6 +157,7 @@ impl Workspace {
             Kind::Dav => lang::dav_help(),
             Kind::Share => lang::share_help(),
             Kind::Ftp => lang::ftp_help(),
+            Kind::Sftp => lang::sftp_help(),
             Kind::Smb if p.path.trim().trim_matches('/').is_empty() => lang::smb_root_help(),
             #[cfg(unix)]
             Kind::Smb => lang::smb_unix(),
@@ -249,6 +277,26 @@ impl Workspace {
                         }
                     });
                 }
+                if sftp {
+                    ui.row().w_fill().gap(12).items_end().children(|ui| {
+                        field(
+                            ui,
+                            lang::private_key(),
+                            &mut p.key_path,
+                            lang::choose_key(),
+                        );
+                        if ui
+                            .button(lang::browse())
+                            .icon(I::Key)
+                            .outline()
+                            .clicked()
+                            && let Some(file) = rfd::FileDialog::new().pick_file()
+                        {
+                            p.key_path = file.to_string_lossy().into_owned()
+                        }
+                    });
+                }
+                let using_key = sftp && !p.key_path.trim().is_empty();
                 ui.row().w_fill().gap(16).children(|ui| {
                     field(
                         ui,
@@ -263,11 +311,19 @@ impl Workspace {
                         },
                     );
                     ui.column().w_fill().gap(6).children(|ui| {
-                        ui.text(lang::password()).font_semibold().text_size(13);
+                        ui.text(if using_key {
+                            lang::key_passphrase()
+                        } else {
+                            lang::password()
+                        })
+                        .font_semibold()
+                        .text_size(13);
                         ui.row().w_fill().gap(6).children(|ui| {
                             ui.text_input(&mut p.password)
                                 .placeholder(if share {
                                     lang::password_hint()
+                                } else if using_key {
+                                    lang::key_passphrase()
                                 } else {
                                     lang::password()
                                 })
@@ -285,6 +341,36 @@ impl Workspace {
                         });
                     });
                 });
+                if sftp {
+                    let cur_host = p.host.trim();
+                    let cur_port = f.port.trim().parse::<u16>().unwrap_or(0);
+                    if cur_host != f.host_key_lookup.0 || cur_port != f.host_key_lookup.1 {
+                        f.host_key_lookup = (cur_host.to_owned(), cur_port);
+                        f.host_key_fp = if !cur_host.is_empty() && cur_port > 0 {
+                            engine::sftp_fingerprint(cur_host, cur_port)
+                        } else {
+                            None
+                        };
+                    }
+                    ui.row().w_fill().gap(12).items_center().children(|ui| {
+                        ui.column().w_fill().gap(4).children(|ui| {
+                            ui.text(lang::host_key()).font_semibold().text_size(13);
+                            ui.text(
+                                f.host_key_fp
+                                    .as_deref()
+                                    .unwrap_or_else(|| lang::host_key_unset()),
+                            )
+                            .text_size(12)
+                            .muted()
+                            .truncate();
+                        });
+                        if f.host_key_fp.is_some()
+                            && ui.button(lang::reset_host_key()).outline().clicked()
+                        {
+                            clear_host_key = true;
+                        }
+                    });
+                }
                 ui.separator();
                 ui.flow().gap(18).children(|ui| {
                     ui.switch(&mut p.readonly, lang::read_only());
@@ -325,6 +411,18 @@ impl Workspace {
             self.form = None;
             return;
         }
+        if clear_host_key {
+            let (host, port) = f.host_key_lookup.clone();
+            let result = engine::clear_sftp_host(&host, port);
+            if result.is_ok() {
+                f.refresh_host_key();
+            }
+            match result {
+                Ok(()) => self.notify(false, lang::host_key_cleared().into()),
+                Err(e) => self.notify(true, format!("{e:#}")),
+            }
+            return;
+        }
         if test {
             let id = f.p.id;
             match f.read() {
@@ -338,6 +436,7 @@ impl Workspace {
                                 && form.p.id == id
                             {
                                 form.testing = false;
+                                form.refresh_host_key();
                                 match result {
                                     Ok(()) => this.notify(
                                         false,

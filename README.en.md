@@ -20,17 +20,17 @@ In this Windows example, select **Mount** beside **Studio Library** to open it a
 
 ## Features
 
-- **Remote mounts.** Connect WebDAV, SMB, FTP or explicit FTPS to a Windows drive letter or an empty directory on Linux and macOS. Your file manager opens the mount automatically.
-- **On-demand reads.** WebDAV, the built-in SMB client and FTP/FTPS servers with restart support can fetch just the part of a video your player requests.
+- **Remote mounts.** Connect WebDAV, SMB, FTP / explicit FTPS or SFTP to a Windows drive letter or an empty directory on Linux and macOS. Your file manager opens the mount automatically.
+- **On-demand reads.** WebDAV, the built-in SMB client, SFTP and FTP/FTPS servers with restart support can fetch just the part of a video your player requests.
 - **Local sharing.** Choose a folder, listening address, port and credentials. Shares start in read-only mode by default.
 - **Background connections.** Manage drives and shares from the tray. Choose which ones to restore when you sign in.
-- **English and Simplified Chinese.** Switch the window and tray menu together in Settings.
+- **18 interface languages.** Defaults to your system language and lets you switch via a dropdown in Settings across Simplified & Traditional Chinese, English, Japanese, Korean, German, Spanish, French, Portuguese, Italian, Russian, Arabic, Hindi, Indonesian, Thai, Vietnamese, Dutch and Polish. The window and tray menu update together.
 
-## What's new in v0.1.1
+## What's new in v0.1.2
 
-Linux now saves connections with a random local key by default. Upgrading may require one last keyring unlock to migrate existing connections. You can enable the system keyring under **Settings → Local data**. On Wayland, closing the window keeps connections running when a tray is available. Reopening restores the window size and maximized state.
+Adds SFTP support (password, private key files with optional passphrases, and TOFU host key pinning), upgrades update checks to verified in-app download, installation and restart, and expands the interface to 18 languages with a Settings dropdown.
 
-[Download v0.1.1](https://github.com/Colzry/RLink/releases/tag/v0.1.1) · [Release notes and upgrade guide](docs/releases/v0.1.1.md#english)
+[Download v0.1.2](https://github.com/Colzry/RLink/releases/tag/v0.1.2) · [Release notes](docs/releases/v0.1.2.md#english)
 
 ## Quick start
 
@@ -40,8 +40,8 @@ RLink supports Windows 10 22H2 and Windows 11 x64.
 
 | File | When to use it |
 | --- | --- |
-| `RLink-0.1.1-x64-setup.exe` | The first screen shows the install folder. Edit the path or select **Browse**, then **Install**. |
-| `RLink-0.1.1-x64.msi` | Open the same setup wizard with Windows Installer. |
+| `RLink-0.1.2-x64-setup.exe` | The first screen shows the install folder. Edit the path or select **Browse**, then **Install**. |
+| `RLink-0.1.2-x64.msi` | Open the same setup wizard with Windows Installer. |
 | `RLink.exe` | Run the app without installing it. |
 
 Both installers work offline and install for all users in `C:\Program Files\RLink` by default. Windows may ask for administrator approval. Selecting `D:\Apps` adds an `RLink` subfolder automatically. Selecting an existing `RLink` folder keeps that path. Clear **Create a desktop shortcut** to keep only the Start menu shortcut.
@@ -64,7 +64,7 @@ Linux and macOS use built-in protocol clients and FUSE to mount remote folders.
 
 Keep the suggested directory (such as `~/RLink/Mount-1`) or choose an empty folder. Enter an absolute path when typing it manually. Avoid nested mounts. RLink removes only empty mount points it created when unmounting. Linux desktops without a tray use the quit flow when closing the window. Start at sign-in uses XDG Autostart on Linux and a LaunchAgent on macOS.
 
-**Language** follows your system display language. Chinese locales default to Simplified Chinese, all others to English. Choose **Settings → Language** to override this for both the window and tray menu.
+**Language** follows your system display language across 18 supported locales: Simplified & Traditional Chinese, English, Japanese, Korean, German, Spanish, French, Portuguese, Italian, Russian, Arabic, Hindi, Indonesian, Thai, Vietnamese, Dutch and Polish. Choose **Settings → Language** to switch via the dropdown for both the window and tray menu.
 
 ### Mount a remote folder
 
@@ -77,8 +77,9 @@ Keep the suggested directory (such as `~/RLink/Mount-1`) or choose an empty fold
 | WebDAV | `https://cloud.example.org/dav/` | Use the final URL. A separate port overrides the URL port. Leave it blank to use the URL or the HTTP/HTTPS default. |
 | SMB | Server `nas.example.org`, share `Public/Photos` | Leave the share and subfolder blank to list disk shares at the mount root. If the server disables enumeration, specify a share. On Windows, writable connections to a named share on port 445 use Windows mapping by default. |
 | FTP / FTPS | Server `ftp.example.org`, folder `/media` | Leave the folder blank for the login directory. Enable **Explicit FTPS** if available. Plain FTP sends credentials and data unencrypted. |
+| SFTP | Server `nas.example.org`, port `22`, folder `/srv/media` | Leave the folder blank for the login directory. Supports password login (including `keyboard-interactive` fallback) or a private key file with an optional passphrase. The server host key is pinned on first connect; changed keys are rejected until cleared in the editor. |
 
-Seeking needs HTTP Range on WebDAV or REST on FTP/FTPS. FTP servers without restart support require a full file download on first access. Player buffering and Explorer thumbnails can also trigger reads. On Windows, cached ranges are cleared on normal unmount.
+Seeking needs HTTP Range on WebDAV or REST on FTP/FTPS. Built-in SMB and SFTP natively support offset reads. FTP servers without restart support require a full file download on first access. Player buffering and Explorer thumbnails can also trigger reads. On Windows, cached ranges are cleared on normal unmount.
 
 ### Share a folder over WebDAV
 
@@ -101,7 +102,7 @@ When a tray is available, closing the window keeps mounts and shares active. Cli
 
 By default, RLink checks [GitHub Releases](https://github.com/Colzry/RLink/releases) once in the background at launch, including when starting in the tray. Turn off **Settings → Check for updates at startup** to skip this request. **Check now** still works when automatic checks are off.
 
-When a newer stable version is available, RLink shows it in the window and tray menu. **View release** opens the release page in your browser. The check uses the public GitHub API without sending your saved connections or credentials.
+When a newer stable version is available, RLink shows it in the window and tray menu. Select **Download & install** to download the matching package in place (`.msi` for installed Windows builds or `RLink.exe` for portable copies, `AppImage` / `.deb` / `.rpm` on Linux, and `.dmg` on macOS). Downloads are restricted to HTTPS GitHub release hosts and verified by SHA-256 before RLink installs the update and restarts. Active mounts and shares are safely unmounted and flushed after confirmation. If automatic installation fails, **View release** opens the release page as a fallback. The check uses the public GitHub API without sending your saved connections or credentials.
 
 [![Settings with startup update checks enabled and a link to the GitHub repository](docs/images/settings-en.png)](docs/images/settings-en.png)
 
@@ -115,8 +116,8 @@ To store the key in a desktop Secret Service provider, enable **Use system keyri
 
 **Windows**
 
-- Windows DPAPI protects saved connections in `%LOCALAPPDATA%\RLink\profiles.dat`. The interface preference lives in `language.txt`. Cached content under `mounts\` is stored as ordinary local files.
-- For WebDAV, FTP and built-in SMB mounts, close editors before unmounting. If an upload fails, the drive stays mounted. Check **Activity log**, resolve the error and try again. After an unexpected shutdown, check the cache for unsent files before deleting anything.
+- Windows DPAPI protects saved connections in `%LOCALAPPDATA%\RLink\profiles.dat`. The interface preference lives in `language.txt`, and pinned SFTP host keys live in `known_hosts.json`. Cached content under `mounts\` is stored as ordinary local files.
+- For WebDAV, FTP, SFTP and built-in SMB mounts, close editors before unmounting. If an upload fails, the drive stays mounted. Check **Activity log**, resolve the error and try again. After an unexpected shutdown, check the cache for unsent files before deleting anything.
 - Remount a cached drive to see changes made on another device. Avoid concurrent edits to the same file. Windows filename restrictions apply.
 - For SMB account conflicts, use the same account as the existing Windows connection or enable **Compatibility mode**. Read-only SMB mounts and custom ports also use the built-in client.
 
@@ -211,7 +212,7 @@ Thank you to the people who build and maintain these projects. [CPUI](https://gi
 | Linux and macOS integration | [fuser](https://github.com/cberner/fuser), [macFUSE](https://macfuse.github.io/), [ksni](https://github.com/iovxw/ksni), [arboard](https://github.com/1Password/arboard), [keyring](https://crates.io/crates/keyring), [RustCrypto](https://github.com/RustCrypto/AEADs), [rustix](https://github.com/bytecodealliance/rustix), [sys-locale](https://crates.io/crates/sys-locale) |
 | Drive mapping and Cloud Files | [windows-rs](https://github.com/microsoft/windows-rs), [windows-sys](https://github.com/microsoft/windows-rs), [cloud-filter](https://github.com/ho-229/cloud-filter-rs) |
 | WebDAV and HTTP | [dav-server](https://github.com/messense/dav-server-rs), [ureq](https://github.com/algesten/ureq), [quick-xml](https://github.com/tafia/quick-xml), [hyper](https://github.com/hyperium/hyper), [hyper-util](https://github.com/hyperium/hyper-util) |
-| SMB, FTP and FTPS | [smb-rs](https://github.com/afiffon/smb-rs), [SuppaFTP](https://github.com/veeso/suppaftp) |
+| SMB, FTP, FTPS and SFTP | [smb-rs](https://github.com/afiffon/smb-rs), [SuppaFTP](https://github.com/veeso/suppaftp), [russh](https://github.com/warp-tech/russh), [russh-sftp](https://github.com/AspectUnk/russh-sftp) |
 | Tray, menus and sign-in | [tray-icon](https://github.com/tauri-apps/tray-icon), [muda](https://github.com/tauri-apps/muda), [winreg](https://github.com/gentoo90/winreg-rs) |
 | Async tasks and events | [Rayon](https://github.com/rayon-rs/rayon), [Tokio](https://github.com/tokio-rs/tokio), [async-channel](https://github.com/smol-rs/async-channel) |
 | Build and packaging | [Rust](https://www.rust-lang.org/), [resvg](https://github.com/linebender/resvg), [embed-resource](https://github.com/nabijaczleweli/rust-embed-resource), [WiX Toolset](https://github.com/wixtoolset/wix) |

@@ -79,6 +79,22 @@ fn validation() {
     assert!(p.validate().is_ok());
     p.path = "Public/../private".into();
     assert!(p.validate().is_err());
+    let mut p = local(Kind::Sftp);
+    assert_eq!(p.address(), format!("sftp://127.0.0.1:{}/", p.port));
+    p.path = "/srv/media".into();
+    assert!(p.validate().is_ok());
+    p.path = "/srv/../etc".into();
+    assert!(p.validate().is_err());
+    p.path = "media".into();
+    p.key_path = "relative/key".into();
+    assert!(p.validate().is_err());
+    p.key_path = r"C:\Users\demo\.ssh\id_ed25519".into();
+    assert!(p.validate().is_ok());
+    // Legacy profile JSON without key_path still deserializes cleanly.
+    let mut legacy = serde_json::to_value(&p).unwrap();
+    legacy.as_object_mut().unwrap().remove("key_path");
+    let decoded: Profile = serde_json::from_value(legacy).unwrap();
+    assert!(decoded.key_path.is_empty());
     let mut p = local(Kind::Share);
     p.path = r"C:\Users".into();
     p.password = "短".into();
@@ -121,7 +137,12 @@ fn roundtrip(p: &Profile, folder: &Path) -> Result<()> {
     getrandom::fill(&mut video).unwrap();
     fs::write(folder.join("probe.mp4"), &video)?;
     let cache = tempfile::tempdir()?;
-    let mut mount = Session::start_in(p, cache.path().into())?;
+    let hosts = tempfile::tempdir()?;
+    let mut mount = Session::start_with_hosts(
+        p,
+        cache.path().into(),
+        Some(hosts.path().join("known_hosts.json")),
+    )?;
     let drive = format!(r"{}\", p.drive);
     println!("{} mounted at {drive}", p.kind.label());
     let root = Path::new(&drive);
@@ -322,6 +343,27 @@ fn smb_fixture(folder: &Path) -> Result<(Profile, Fixture)> {
 fn ftp() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let (p, _ftp) = ftp_fixture(dir.path())?;
+    roundtrip(&p, dir.path())
+}
+
+#[test]
+#[ignore = "Requires NTFS and a free drive letter. Run serially."]
+fn sftp() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let server = crate::remote::sftp::test_server::start(
+        dir.path().to_owned(),
+        crate::remote::sftp::test_server::Config {
+            user: "demo".into(),
+            password: "sftp-test-password".into(),
+            authorized_key: None,
+            host_key: crate::remote::sftp::test_server::random_ed25519()?,
+            keyboard_interactive_only: false,
+            read_cap: 64 * 1024,
+        },
+    )?;
+    let mut p = local(Kind::Sftp);
+    p.port = server.addr.port();
+    p.password = "sftp-test-password".into();
     roundtrip(&p, dir.path())
 }
 

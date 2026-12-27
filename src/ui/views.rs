@@ -22,6 +22,7 @@ fn protocol(ui: &mut Ui, k: Kind) {
         Kind::Dav => (I::Cloud, BLUE, 0xe9efff),
         Kind::Smb => (I::Server, Color::hex(0x7351d6), 0xf1ebff),
         Kind::Ftp => (I::ArrowLeftRight, Color::hex(0xc9750c), 0xfff2d9),
+        Kind::Sftp => (I::LockKeyhole, Color::hex(0x0d7a8a), 0xe2f6f8),
         Kind::Share => (I::FolderPlus, GREEN, 0xdff8f0),
     };
     badge(ui, i, fg, Color::hex(bg))
@@ -63,6 +64,11 @@ impl Workspace {
                 lang::disconnect_body().to_owned(),
                 lang::disconnect_all(),
             ),
+            Confirmation::InstallUpdate => (
+                lang::update_title(),
+                lang::update_body().to_owned(),
+                lang::update_confirm(),
+            ),
             Confirmation::Remove(id) => (
                 lang::remove_title(),
                 lang::remove_body(&self.profile(id).name),
@@ -83,6 +89,12 @@ impl Workspace {
                         match action {
                             Confirmation::Exit | Confirmation::Disconnect => {
                                 self.closing = matches!(action, Confirmation::Exit);
+                                self.stopping_all = true;
+                                self.advance_batch();
+                            }
+                            Confirmation::InstallUpdate => {
+                                self.installing_update = true;
+                                self.closing = true;
                                 self.stopping_all = true;
                                 self.advance_batch();
                             }
@@ -197,14 +209,17 @@ impl Workspace {
                 (Kind::Dav, lang::dav_description()),
                 (Kind::Smb, lang::smb_description()),
                 (Kind::Ftp, lang::ftp_description()),
+                (Kind::Sftp, lang::sftp_description()),
                 (Kind::Share, lang::share_description()),
             ];
             let visible = match self.page {
-                Page::Mounts => &protocols[..3],
-                Page::Shares => &protocols[3..],
+                Page::Mounts => &protocols[..4],
+                Page::Shares => &protocols[4..],
                 _ => &protocols[..],
             };
-            let columns = if visible.len() == 4 && ui.window_size().0 < 1060. {
+            let columns = if visible.len() == 5 && ui.window_size().0 < 1180. {
+                3
+            } else if visible.len() == 4 && ui.window_size().0 < 1060. {
                 2
             } else {
                 visible.len()
@@ -225,6 +240,9 @@ impl Workspace {
                         if response.clicked() {
                             self.edit(Profile::new(kind, &self.profiles))
                         }
+                    }
+                    for _ in row.len()..columns {
+                        ui.column().w_fill().children(|_| {});
                     }
                 });
             }
@@ -386,11 +404,21 @@ impl Workspace {
             ui.row().w_fill().items_center().gap(10).children(|ui| {
                 ui.text(concat!("RLink v", env!("CARGO_PKG_VERSION")))
                     .font_semibold();
+                let downloading = matches!(
+                    self.updates.download,
+                    updates::DownloadStatus::Downloading { .. }
+                );
+                let ready = matches!(self.updates.download, updates::DownloadStatus::Ready(_));
+                let failed = matches!(self.updates.download, updates::DownloadStatus::Failed(_));
                 if self.updates.status != updates::Status::Idle {
-                    let color = match self.updates.status {
-                        updates::Status::Finished(Err(_)) => RED,
-                        updates::Status::Finished(Ok(Some(_))) => BLUE,
-                        _ => MUTED,
+                    let color = if matches!(self.updates.status, updates::Status::Finished(Err(_)))
+                        || failed
+                    {
+                        RED
+                    } else if self.updates.available().is_some() {
+                        BLUE
+                    } else {
+                        MUTED
                     };
                     ui.text(self.update_message())
                         .text_size(13)
@@ -399,16 +427,31 @@ impl Workspace {
                 } else {
                     ui.spacer()
                 }
-                if let Some(update) = self.updates.available()
-                    && ui.button(lang::view_release()).primary().clicked()
+                if failed
+                    && let Some(url) = self.updates.available().map(|u| u.url())
+                    && ui.button(lang::view_release()).outline().clicked()
                 {
-                    self.open_github(&update.url());
+                    self.open_github(&url);
                 }
-                if ui
-                    .button(lang::check_now())
-                    .outline()
-                    .loading(self.updates.status == updates::Status::Checking)
-                    .clicked()
+                if self.updates.available().is_some()
+                    && ui
+                        .button(if ready {
+                            lang::install_restart()
+                        } else {
+                            lang::download_install()
+                        })
+                        .primary()
+                        .loading(downloading)
+                        .clicked()
+                {
+                    self.install_update();
+                }
+                if !downloading
+                    && ui
+                        .button(lang::check_now())
+                        .outline()
+                        .loading(self.updates.status == updates::Status::Checking)
+                        .clicked()
                 {
                     self.check_updates(true);
                 }
@@ -444,27 +487,20 @@ impl Workspace {
                 ui.spacer();
                 use lang::Language;
                 let current = Language::current();
-                for (language, name) in [
-                    (Language::English, "English"),
-                    (Language::Chinese, "简体中文"),
-                ] {
-                    let selected = current == language;
-                    let button = ui.button(name);
-                    let button = if selected {
-                        button.primary()
-                    } else {
-                        button.outline()
-                    };
-                    if button.clicked() && !selected {
-                        match language.select(&self.dir) {
-                            Ok(()) => {
-                                if let Some(tray) = &mut self.tray {
-                                    tray.invalidate();
-                                }
-                                self.notify(false, lang::language_saved().into());
+                let mut selected = current;
+                let options: Vec<(Language, &'static str)> = Language::ALL
+                    .into_iter()
+                    .map(|l| (l, l.native_name()))
+                    .collect();
+                if ui.select(&mut selected, &options).w(220).changed() && selected != current {
+                    match selected.select(&self.dir) {
+                        Ok(()) => {
+                            if let Some(tray) = &mut self.tray {
+                                tray.invalidate();
                             }
-                            Err(e) => self.notify(true, lang::language_error(e)),
+                            self.notify(false, lang::language_saved().into());
                         }
+                        Err(e) => self.notify(true, lang::language_error(e)),
                     }
                 }
             });
@@ -574,25 +610,53 @@ impl Workspace {
                 if self.page != Page::Environment
                     && self.form.is_none()
                     && !self.updates.dismissed
-                    && let Some(update) = self.updates.available()
+                    && self.updates.available().is_some()
                 {
-                    let url = update.url();
-                    let title = lang::update_available(&update.version);
+                    let downloading = matches!(
+                        self.updates.download,
+                        updates::DownloadStatus::Downloading { .. }
+                    );
+                    let ready =
+                        matches!(self.updates.download, updates::DownloadStatus::Ready(_));
+                    let failed =
+                        matches!(self.updates.download, updates::DownloadStatus::Failed(_));
+                    let title = self.update_message();
                     ui.row()
                         .w_fill()
                         .items_center()
                         .px(20)
                         .py(9)
                         .gap(10)
-                        .bg(Color::hex(0xeaf0ff))
+                        .bg(if failed {
+                            Color::hex(0xfdecef)
+                        } else {
+                            Color::hex(0xeaf0ff)
+                        })
                         .children(|ui| {
-                            ui.text(title).font_semibold().text_color(BLUE);
+                            ui.text(title)
+                                .font_semibold()
+                                .text_color(if failed { RED } else { BLUE });
                             ui.spacer();
-                            if ui.button(lang::later()).link().clicked() {
+                            if !downloading && ui.button(lang::later()).link().clicked() {
                                 self.updates.dismissed = true;
                             }
-                            if ui.button(lang::view_release()).primary().clicked() {
-                                self.open_github(&url);
+                            if failed
+                                && let Some(update) = self.updates.available()
+                                && ui.button(lang::view_release()).outline().clicked()
+                            {
+                                self.open_github(&update.url());
+                            }
+                            if ui
+                                .button(if ready {
+                                    lang::install_restart()
+                                } else {
+                                    lang::download_install()
+                                })
+                                .primary()
+                                .loading(downloading)
+                                .clicked()
+                            {
+                                self.install_update();
                             }
                         });
                 }

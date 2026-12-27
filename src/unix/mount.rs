@@ -29,9 +29,13 @@ pub struct Mount {
     created: Option<PathBuf>,
 }
 impl Mount {
-    pub fn start(p: &Profile, cache: PathBuf) -> Result<Self> {
+    pub fn start_with_hosts(
+        p: &Profile,
+        cache: PathBuf,
+        known_hosts: Option<&std::path::Path>,
+    ) -> Result<Self> {
         let path = PathBuf::from(&p.drive);
-        let remote = remote::connect(p)?;
+        let remote = remote::connect_with_hosts(p, known_hosts)?;
         let cache = cache.join(p.id.to_string());
         fs::DirBuilder::new()
             .mode(0o700)

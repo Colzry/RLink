@@ -87,7 +87,7 @@ impl Registration {
         let registration = CF_SYNC_REGISTRATION {
             StructSize: size_of::<CF_SYNC_REGISTRATION>() as u32,
             ProviderName: w!("RLink"),
-            ProviderVersion: w!("0.1.1"),
+            ProviderVersion: w!("0.1.2"),
             ..Default::default()
         };
         let policies = CF_SYNC_POLICIES {
@@ -207,10 +207,9 @@ struct Shared {
 impl Shared {
     fn reader_at(&self, id: i64, path: &str, offset: u64) -> Option<remote::Stream> {
         let mut idle = self.idle.lock().unwrap();
-        if let Some(idx) = idle
-            .iter()
-            .position(|c| c.id == id && c.path == path && (c.next == offset || self.smb.is_some()))
-        {
+        if let Some(idx) = idle.iter().position(|c| {
+            c.id == id && c.path == path && (c.next == offset || c.stream.random_access())
+        }) {
             if let Some(reader) = idle[idx].stream.fork_at(offset) {
                 idle[idx].last_use = Instant::now();
                 return Some(reader);
@@ -685,8 +684,8 @@ impl SyncFilter for Provider {
                 pos += n as u64;
             }
             *self.0.spare.lock().unwrap() = storage;
-            if (pos < r.file_size() || self.0.smb.is_some())
-                && let Some(stream) = stream
+            if let Some(stream) = stream
+                && (pos < r.file_size() || stream.random_access())
             {
                 self.0.save_reader(Cursor {
                     id,
@@ -743,8 +742,12 @@ pub struct Mount {
     worker: Option<(mpsc::Sender<()>, thread::JoinHandle<()>)>,
 }
 impl Mount {
-    pub fn start(p: &Profile, cache: PathBuf) -> Result<Self> {
-        let remote = remote::connect(p)?;
+    pub fn start_with_hosts(
+        p: &Profile,
+        cache: PathBuf,
+        known_hosts: Option<&Path>,
+    ) -> Result<Self> {
+        let remote = remote::connect_with_hosts(p, known_hosts)?;
         let entries = remote.list("")?;
         fs::create_dir_all(&cache)?;
         let temp = tempfile::Builder::new()

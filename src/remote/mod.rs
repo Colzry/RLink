@@ -1,10 +1,16 @@
 use crate::i18n as lang;
 mod dav;
 mod ftp;
+pub(crate) mod sftp;
 mod smb;
 use crate::model::{Kind, Profile};
 use anyhow::{Result, ensure};
-use std::{fs::File, io::Read, sync::Arc};
+use std::{
+    fs::File,
+    io::Read,
+    path::Path,
+    sync::Arc,
+};
 
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -19,6 +25,7 @@ pub enum Stream {
         end: u64,
     },
     Smb(smb::SmbReader),
+    Sftp(sftp::SftpReader),
 }
 impl Stream {
     fn continuous(data: impl Read + Send + 'static) -> Self {
@@ -30,13 +37,17 @@ impl Stream {
     pub fn end(&self) -> u64 {
         match self {
             Self::Sequential { end, .. } => *end,
-            Self::Smb(_) => u64::MAX,
+            Self::Smb(_) | Self::Sftp(_) => u64::MAX,
         }
+    }
+    pub fn random_access(&self) -> bool {
+        matches!(self, Self::Smb(_) | Self::Sftp(_))
     }
     pub fn fork_at(&self, offset: u64) -> Option<Self> {
         match self {
             Self::Sequential { .. } => None,
             Self::Smb(reader) => Some(Self::Smb(reader.at(offset))),
+            Self::Sftp(reader) => Some(Self::Sftp(reader.at(offset))),
         }
     }
 }
@@ -45,6 +56,7 @@ impl Read for Stream {
         match self {
             Self::Sequential { data, .. } => data.read(buf),
             Self::Smb(reader) => reader.read(buf),
+            Self::Sftp(reader) => reader.read(buf),
         }
     }
 }
@@ -60,10 +72,21 @@ pub trait Remote: Send + Sync {
     fn delete(&self, path: &str, dir: bool) -> Result<()>;
     fn rename(&self, path: &str, to: &str) -> Result<()>;
 }
+#[cfg(test)]
 pub fn connect(p: &Profile) -> Result<Arc<dyn Remote>> {
+    connect_with_hosts(p, None)
+}
+pub fn connect_with_hosts(p: &Profile, known_hosts: Option<&Path>) -> Result<Arc<dyn Remote>> {
     Ok(match p.kind {
         Kind::Dav => Arc::new(dav::Dav::new(p)?),
         Kind::Ftp => Arc::new(ftp::Ftp::new(p.clone())),
+        Kind::Sftp => {
+            let path = match known_hosts {
+                Some(path) => path.to_owned(),
+                None => crate::model::data_dir()?.join("known_hosts.json"),
+            };
+            Arc::new(sftp::Sftp::new(p.clone(), path)?)
+        }
         Kind::Smb => Arc::new(smb::Smb::new(p)?),
         Kind::Share => anyhow::bail!(lang::not_remote()),
     })
