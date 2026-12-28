@@ -3101,6 +3101,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "nfs3_client"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fbd417ac1c53e149098af704c45af89058202cee085ed0f83194eded461bfa0d"
+dependencies = [
+ "bytes",
+ "derive-where",
+ "fastrand",
+ "nfs3_types",
+ "tokio",
+]
+
+[[package]]
+name = "nfs3_macros"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "484f11d2f28e3a0da312c2da80eae8a475ee3c7d7ac3b5885dc1497761c980e1"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "nfs3_types"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2693473758aa90eb8f2dd2ff4e81836849dabaf67457bc80f1397efcc97f1735"
+dependencies = [
+ "bytes",
+ "derive-where",
+ "nfs3_macros",
+]
+
+[[package]]
 name = "nix"
 version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4686,7 +4721,7 @@ dependencies = [
 
 [[package]]
 name = "rlink"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -4708,6 +4743,8 @@ dependencies = [
  "keyring",
  "ksni",
  "libc",
+ "nfs3_client",
+ "nfs3_types",
  "percent-encoding",
  "png",
  "quick-xml 0.39.4",

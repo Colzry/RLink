@@ -1,8 +1,10 @@
 use crate::i18n as lang;
 mod dav;
+pub mod dlna;
 mod ftp;
+pub(crate) mod nfs;
 pub(crate) mod sftp;
-mod smb;
+pub mod smb;
 use crate::model::{Kind, Profile};
 use anyhow::{Result, ensure};
 use std::{
@@ -26,6 +28,7 @@ pub enum Stream {
     },
     Smb(smb::SmbReader),
     Sftp(sftp::SftpReader),
+    Nfs(nfs::NfsReader),
 }
 impl Stream {
     fn continuous(data: impl Read + Send + 'static) -> Self {
@@ -37,17 +40,18 @@ impl Stream {
     pub fn end(&self) -> u64 {
         match self {
             Self::Sequential { end, .. } => *end,
-            Self::Smb(_) | Self::Sftp(_) => u64::MAX,
+            Self::Smb(_) | Self::Sftp(_) | Self::Nfs(_) => u64::MAX,
         }
     }
     pub fn random_access(&self) -> bool {
-        matches!(self, Self::Smb(_) | Self::Sftp(_))
+        matches!(self, Self::Smb(_) | Self::Sftp(_) | Self::Nfs(_))
     }
     pub fn fork_at(&self, offset: u64) -> Option<Self> {
         match self {
             Self::Sequential { .. } => None,
             Self::Smb(reader) => Some(Self::Smb(reader.at(offset))),
             Self::Sftp(reader) => Some(Self::Sftp(reader.at(offset))),
+            Self::Nfs(reader) => Some(Self::Nfs(reader.at(offset))),
         }
     }
 }
@@ -57,6 +61,7 @@ impl Read for Stream {
             Self::Sequential { data, .. } => data.read(buf),
             Self::Smb(reader) => reader.read(buf),
             Self::Sftp(reader) => reader.read(buf),
+            Self::Nfs(reader) => reader.read(buf),
         }
     }
 }
@@ -78,7 +83,9 @@ pub fn connect(p: &Profile) -> Result<Arc<dyn Remote>> {
 }
 pub fn connect_with_hosts(p: &Profile, known_hosts: Option<&Path>) -> Result<Arc<dyn Remote>> {
     Ok(match p.kind {
-        Kind::Dav => Arc::new(dav::Dav::new(p)?),
+        Kind::Dav | Kind::OpenList => Arc::new(dav::Dav::new(p)?),
+        Kind::Dlna => Arc::new(dlna::Dlna::new(p)?),
+        Kind::Nfs => Arc::new(nfs::Nfs::new(p)?),
         Kind::Ftp => Arc::new(ftp::Ftp::new(p.clone())),
         Kind::Sftp => {
             let path = match known_hosts {

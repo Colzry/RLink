@@ -93,8 +93,63 @@ fn validation() {
     // Legacy profile JSON without key_path still deserializes cleanly.
     let mut legacy = serde_json::to_value(&p).unwrap();
     legacy.as_object_mut().unwrap().remove("key_path");
+    legacy.as_object_mut().unwrap().remove("openlist_managed");
+    legacy.as_object_mut().unwrap().remove("openlist_bin");
     let decoded: Profile = serde_json::from_value(legacy).unwrap();
     assert!(decoded.key_path.is_empty());
+    assert!(!decoded.openlist_managed);
+    assert!(decoded.openlist_bin.is_empty());
+    let mut ol = Profile::new(Kind::OpenList, &[]);
+    ol.name = "Cloud Drives".into();
+    ol.drive = "X:".into();
+    assert!(ol.openlist_managed());
+    assert_eq!(ol.port, 5244);
+    assert_eq!(ol.user, "admin");
+    assert_eq!(ol.password.len(), 20);
+    assert_eq!(ol.address(), "http://127.0.0.1:5244/dav/");
+    assert_eq!(ol.admin_url().unwrap(), "http://127.0.0.1:5244/");
+    ol.path = "/阿里云盘/video".into();
+    assert!(ol.validate().is_ok());
+    assert_eq!(
+        ol.dav_url().unwrap().as_str(),
+        "http://127.0.0.1:5244/dav/%E9%98%BF%E9%87%8C%E4%BA%91%E7%9B%98/video/"
+    );
+    let ol2 = Profile::new(Kind::OpenList, std::slice::from_ref(&ol));
+    assert_eq!(ol2.port, ol.port);
+    assert_eq!(ol2.password, ol.password);
+    ol.openlist_bin = "relative/openlist.exe".into();
+    assert!(ol.validate().is_err());
+    ol.openlist_bin.clear();
+    ol.openlist_managed = false;
+    ol.host = "https://pan.example.com".into();
+    ol.port = 0;
+    ol.path = "quark".into();
+    assert!(ol.validate().is_ok());
+    assert_eq!(ol.address(), "https://pan.example.com/dav/quark/");
+    assert_eq!(ol.admin_url().unwrap(), "https://pan.example.com/");
+    ol.host = "https://pan.example.com/openlist/dav/".into();
+    ol.path.clear();
+    assert_eq!(ol.address(), "https://pan.example.com/openlist/dav/");
+    assert_eq!(ol.admin_url().unwrap(), "https://pan.example.com/openlist/");
+    let mut nfs = local(Kind::Nfs);
+    nfs.path = "/volume1/movies".into();
+    nfs.user.clear();
+    assert!(nfs.validate().is_ok());
+    assert_eq!(nfs.address(), format!("nfs://127.0.0.1:{}/volume1/movies", nfs.port));
+    nfs.user = "501:20".into();
+    assert!(nfs.validate().is_ok());
+    nfs.user = "bad".into();
+    assert!(nfs.validate().is_err());
+    nfs.user.clear();
+    nfs.path = "/a/../b".into();
+    assert!(nfs.validate().is_err());
+    let mut dlna = local(Kind::Dlna);
+    dlna.host = "http://192.168.1.10:8200/rootDesc.xml".into();
+    dlna.port = 0;
+    assert!(dlna.readonly);
+    assert!(dlna.validate().is_ok());
+    dlna.readonly = false;
+    assert!(dlna.validate().is_err());
     let mut p = local(Kind::Share);
     p.path = r"C:\Users".into();
     p.password = "短".into();
@@ -681,6 +736,175 @@ fn live_video_playback_smb_root() -> Result<()> {
     );
     assert!(shares.iter().any(|s| fs::read_dir(s.path()).is_ok()));
     mount.stop()
+}
+
+#[test]
+fn dav_follows_cross_origin_redirect_without_leaking_auth() -> Result<()> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let cdn = TcpListener::bind("127.0.0.1:0")?;
+    let cdn_addr = cdn.local_addr()?;
+    let origin = TcpListener::bind("127.0.0.1:0")?;
+    let mut profile = local(Kind::Dav);
+    profile.host = format!("http://{}/", origin.local_addr()?);
+    profile.port = 0;
+    let client = crate::remote::connect(&profile)?;
+    let origin_thread = thread::spawn(move || -> Result<()> {
+        let (mut socket, _) = origin.accept()?;
+        socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+        let headers = BufReader::new(&socket)
+            .lines()
+            .map_while(|l| l.ok())
+            .take_while(|l| !l.is_empty())
+            .collect::<Vec<_>>();
+        assert!(headers.iter().any(|h| h.to_ascii_lowercase().starts_with("authorization: basic ")));
+        write!(
+            socket,
+            "HTTP/1.1 302 Found\r\nLocation: http://{cdn_addr}/signed/blob.bin?tok=1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )?;
+        Ok(())
+    });
+    let cdn_thread = thread::spawn(move || -> Result<()> {
+        let (mut socket, _) = cdn.accept()?;
+        socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+        let headers = BufReader::new(&socket)
+            .lines()
+            .map_while(|l| l.ok())
+            .take_while(|l| !l.is_empty())
+            .collect::<Vec<_>>();
+        assert!(
+            !headers
+                .iter()
+                .any(|h| h.to_ascii_lowercase().starts_with("authorization:")),
+            "Authorization leaked across origins: {headers:?}"
+        );
+        assert!(
+            headers
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case("Range: bytes=0-3"))
+        );
+        write!(
+            socket,
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-3/100\r\nContent-Length: 4\r\nConnection: close\r\n\r\nwxyz"
+        )?;
+        Ok(())
+    });
+    let mut stream = client.reader("cloud.mp4", 0, 4)?;
+    let mut buf = [0u8; 4];
+    stream.read_exact(&mut buf)?;
+    assert_eq!(&buf, b"wxyz");
+    origin_thread.join().unwrap()?;
+    cdn_thread.join().unwrap()?;
+
+    let bad_origin = TcpListener::bind("127.0.0.1:0")?;
+    let mut bad_profile = local(Kind::Dav);
+    bad_profile.host = format!("http://{}/", bad_origin.local_addr()?);
+    bad_profile.port = 0;
+    let bad_client = crate::remote::connect(&bad_profile)?;
+    let bad_thread = thread::spawn(move || -> Result<()> {
+        let (mut socket, _) = bad_origin.accept()?;
+        let _ = BufReader::new(&socket)
+            .lines()
+            .map_while(|l| l.ok())
+            .take_while(|l| !l.is_empty())
+            .count();
+        write!(
+            socket,
+            "HTTP/1.1 302 Found\r\nLocation: file:///C:/Windows/win.ini\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )?;
+        Ok(())
+    });
+    let err = bad_client.reader("bad.mp4", 0, 4).err().unwrap();
+    assert_eq!(err.to_string(), crate::i18n::dav_redirect());
+    bad_thread.join().unwrap()?;
+    Ok(())
+}
+
+#[test]
+fn dav_caches_redirect_target_and_refreshes_on_403() -> Result<()> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let cdn1 = TcpListener::bind("127.0.0.1:0")?;
+    let cdn1_addr = cdn1.local_addr()?;
+    let cdn2 = TcpListener::bind("127.0.0.1:0")?;
+    let cdn2_addr = cdn2.local_addr()?;
+    let origin = TcpListener::bind("127.0.0.1:0")?;
+    let mut profile = local(Kind::Dav);
+    profile.host = format!("http://{}/", origin.local_addr()?);
+    profile.port = 0;
+    let client = crate::remote::connect(&profile)?;
+
+    // Origin must only be hit twice: initial 302 -> cdn1, and refresh after cdn1 returns 403 -> cdn2.
+    let origin_thread = thread::spawn(move || -> Result<()> {
+        for target in [cdn1_addr, cdn2_addr] {
+            let (mut socket, _) = origin.accept()?;
+            let _ = BufReader::new(&socket)
+                .lines()
+                .map_while(|l| l.ok())
+                .take_while(|l| !l.is_empty())
+                .count();
+            write!(
+                socket,
+                "HTTP/1.1 302 Found\r\nLocation: http://{target}/blob.bin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )?;
+        }
+        Ok(())
+    });
+    // cdn1 serves two valid ranges (proving cache hit!) then expires with 403.
+    let cdn1_thread = thread::spawn(move || -> Result<()> {
+        for (idx, body) in [b"aaaa", b"bbbb", b"xxxx"].into_iter().enumerate() {
+            let (mut socket, _) = cdn1.accept()?;
+            let headers = BufReader::new(&socket)
+                .lines()
+                .map_while(|l| l.ok())
+                .take_while(|l| !l.is_empty())
+                .collect::<Vec<_>>();
+            assert!(
+                !headers
+                    .iter()
+                    .any(|h| h.to_ascii_lowercase().starts_with("authorization:"))
+            );
+            if idx < 2 {
+                write!(
+                    socket,
+                    "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-3/100\r\nContent-Length: 4\r\nConnection: close\r\n\r\n"
+                )?;
+                socket.write_all(body)?;
+            } else {
+                write!(
+                    socket,
+                    "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )?;
+            }
+        }
+        Ok(())
+    });
+    let cdn2_thread = thread::spawn(move || -> Result<()> {
+        let (mut socket, _) = cdn2.accept()?;
+        let _ = BufReader::new(&socket)
+            .lines()
+            .map_while(|l| l.ok())
+            .take_while(|l| !l.is_empty())
+            .count();
+        write!(
+            socket,
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-3/100\r\nContent-Length: 4\r\nConnection: close\r\n\r\ncccc"
+        )?;
+        Ok(())
+    });
+
+    let mut buf = [0u8; 4];
+    client.reader("movie.mp4", 0, 4)?.read_exact(&mut buf)?;
+    assert_eq!(&buf, b"aaaa");
+    // Second read hits cdn1 directly (no second call to origin).
+    client.reader("movie.mp4", 0, 4)?.read_exact(&mut buf)?;
+    assert_eq!(&buf, b"bbbb");
+    // Third read gets 403 from cdn1, invalidates cache, refreshes via origin -> cdn2.
+    client.reader("movie.mp4", 0, 4)?.read_exact(&mut buf)?;
+    assert_eq!(&buf, b"cccc");
+
+    origin_thread.join().unwrap()?;
+    cdn1_thread.join().unwrap()?;
+    cdn2_thread.join().unwrap()?;
+    Ok(())
 }
 
 #[test]

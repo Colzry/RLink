@@ -7,6 +7,9 @@ use crate::{
     remote,
     share::Share,
 };
+use crate::openlist;
+pub use crate::remote::dlna::{Device as DlnaDevice, discover as discover_dlna};
+pub use crate::remote::smb::{Device as SmbDevice, discover as discover_smb};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::{
@@ -44,6 +47,14 @@ pub(crate) fn test_with_hosts(p: &Profile, known_hosts: Option<&Path>) -> Result
         ensure!(!model::drive_used(&p.drive), lang::drive_busy());
         return Mapping::start(p)?.stop();
     }
+    let _openlist = if p.openlist_managed() {
+        Some(openlist::acquire(p, &model::data_dir()?)?)
+    } else {
+        None
+    };
+    if p.openlist_managed() && openlist::no_storages_configured(p) {
+        anyhow::bail!(lang::openlist_no_storage());
+    }
     remote::connect_with_hosts(p, known_hosts)?
         .list("")
         .context(lang::read_remote())?;
@@ -54,7 +65,10 @@ enum Backend {
     Share(Share),
     #[cfg(windows)]
     Smb(Mapping),
-    Mount(Box<Mount>),
+    Mount {
+        mount: Box<Mount>,
+        openlist: Option<openlist::Lease>,
+    },
 }
 impl Session {
     pub fn start(p: &Profile) -> Result<Self> {
@@ -78,21 +92,30 @@ impl Session {
         if p.native_smb() {
             return Ok(Self(Backend::Smb(Mapping::start(p)?)));
         }
-        Ok(Self(Backend::Mount(Box::new(Mount::start_with_hosts(
+        let openlist = if p.openlist_managed() {
+            Some(openlist::acquire(p, &model::data_dir()?)?)
+        } else {
+            None
+        };
+        if p.openlist_managed() && openlist::no_storages_configured(p) {
+            anyhow::bail!(lang::openlist_no_storage());
+        }
+        let mount = Box::new(Mount::start_with_hosts(
             p,
             cache,
             known_hosts.as_deref(),
-        )?))))
+        )?);
+        Ok(Self(Backend::Mount { mount, openlist }))
     }
     pub fn take_error(&self) -> Option<String> {
         match &self.0 {
-            Backend::Mount(m) => m.take_error(),
+            Backend::Mount { mount, .. } => mount.take_error(),
             _ => None,
         }
     }
     pub fn exited(&mut self) -> Result<bool> {
         match &mut self.0 {
-            Backend::Mount(m) => m.exited(),
+            Backend::Mount { mount, .. } => mount.exited(),
             Backend::Share(s) => Ok(s.exited()),
             #[cfg(windows)]
             Backend::Smb(s) => s.exited(),
@@ -100,7 +123,11 @@ impl Session {
     }
     pub fn stop(&mut self) -> Result<()> {
         match &mut self.0 {
-            Backend::Mount(m) => m.stop(),
+            Backend::Mount { mount, openlist } => {
+                mount.stop()?;
+                drop(openlist.take());
+                Ok(())
+            }
             Backend::Share(s) => {
                 s.stop();
                 Ok(())

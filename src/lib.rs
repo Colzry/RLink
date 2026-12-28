@@ -1,6 +1,7 @@
 pub mod engine;
 pub mod i18n;
 pub mod model;
+pub mod openlist;
 #[cfg(windows)]
 mod projection;
 #[cfg(unix)]

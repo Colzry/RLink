@@ -20,17 +20,18 @@ In this Windows example, select **Mount** beside **Studio Library** to open it a
 
 ## Features
 
-- **Remote mounts.** Connect WebDAV, SMB, FTP / explicit FTPS or SFTP to a Windows drive letter or an empty directory on Linux and macOS. Your file manager opens the mount automatically.
-- **On-demand reads.** WebDAV, the built-in SMB client, SFTP and FTP/FTPS servers with restart support can fetch just the part of a video your player requests.
+- **Remote mounts.** Connect WebDAV, OpenList (cloud drives), SMB, NFS (NFSv3), FTP / explicit FTPS, SFTP or UPnP/DLNA (read-only) to a Windows drive letter or an empty directory on Linux and macOS. Your file manager opens the mount automatically.
+- **On-demand reads & streaming optimizations.** WebDAV, OpenList and DLNA follow cross-origin 302 redirects without leaking credentials, cache final `GET` redirect targets briefly, ramp sequential reads from `512 KiB → 2 MiB → 4 MiB`, and batch `validate_data` calls. Built-in SMB, NFS and SFTP natively support offset reads, and FTP/FTPS servers with restart support fetch ranges on demand.
+- **LAN discovery.** Scan local SMB servers (mDNS, TCP 445, NetBIOS) and UPnP/DLNA media servers (SSDP) straight from the editor to fill connection settings in one click.
 - **Local sharing.** Choose a folder, listening address, port and credentials. Shares start in read-only mode by default.
 - **Background connections.** Manage drives and shares from the tray. Choose which ones to restore when you sign in.
 - **18 interface languages.** Defaults to your system language and lets you switch via a dropdown in Settings across Simplified & Traditional Chinese, English, Japanese, Korean, German, Spanish, French, Portuguese, Italian, Russian, Arabic, Hindi, Indonesian, Thai, Vietnamese, Dutch and Polish. The window and tray menu update together.
 
-## What's new in v0.1.2
+## What's new in v0.2.0
 
-Adds SFTP support (password, private key files with optional passphrases, and TOFU host key pinning), upgrades update checks to verified in-app download, installation and restart, and expands the interface to 18 languages with a Settings dropdown.
+Adds OpenList cloud-drive mounting (with 302 redirect caching and adaptive read-ahead), pure-Rust NFSv3 and read-only UPnP/DLNA support, LAN discovery for SMB and DLNA servers, top-center toast notifications, and UI polish across all 18 interface languages.
 
-[Download v0.1.2](https://github.com/Colzry/RLink/releases/tag/v0.1.2) · [Release notes](docs/releases/v0.1.2.md#english)
+[Download v0.2.0](https://github.com/Colzry/RLink/releases/tag/v0.2.0) · [Release notes](docs/releases/v0.2.0.md#english)
 
 ## Quick start
 
@@ -40,8 +41,8 @@ RLink supports Windows 10 22H2 and Windows 11 x64.
 
 | File | When to use it |
 | --- | --- |
-| `RLink-0.1.2-x64-setup.exe` | The first screen shows the install folder. Edit the path or select **Browse**, then **Install**. |
-| `RLink-0.1.2-x64.msi` | Open the same setup wizard with Windows Installer. |
+| `RLink-0.2.0-x64-setup.exe` | The first screen shows the install folder. Edit the path or select **Browse**, then **Install**. |
+| `RLink-0.2.0-x64.msi` | Open the same setup wizard with Windows Installer. |
 | `RLink.exe` | Run the app without installing it. |
 
 Both installers work offline and install for all users in `C:\Program Files\RLink` by default. Windows may ask for administrator approval. Selecting `D:\Apps` adds an `RLink` subfolder automatically. Selecting an existing `RLink` folder keeps that path. Clear **Create a desktop shortcut** to keep only the Start menu shortcut.
@@ -74,12 +75,15 @@ Keep the suggested directory (such as `~/RLink/Mount-1`) or choose an empty fold
 
 | Protocol | Example | Connection details |
 | --- | --- | --- |
-| WebDAV | `https://cloud.example.org/dav/` | Use the final URL. A separate port overrides the URL port. Leave it blank to use the URL or the HTTP/HTTPS default. |
-| SMB | Server `nas.example.org`, share `Public/Photos` | Leave the share and subfolder blank to list disk shares at the mount root. If the server disables enumeration, specify a share. On Windows, writable connections to a named share on port 445 use Windows mapping by default. |
+| WebDAV | `https://cloud.example.org/dav/` | Use the final URL. A separate port overrides the URL port. Leave it blank to use the URL or the HTTP/HTTPS default. Follows cross-origin 302 redirects without leaking credentials to third-party hosts. |
+| OpenList | Managed (`127.0.0.1:5244` by default) or external URL `https://pan.example.com` | **Managed mode** downloads and SHA-256 verifies the unmodified official OpenList binary on demand and binds it strictly to `127.0.0.1`. Click **Manage** in the editor to open the Web UI and add cloud drives (Quark, Aliyun, 115, Baidu, OneDrive, etc.) before mounting. Click **Stop OpenList** to stop the editor instance; mounted instances stop automatically when unmounted or when quitting RLink. **External mode** appends `/dav/` automatically and supports 302 direct-link redirects. |
+| SMB | Server `nas.example.org`, share `Public/Photos` | Click **Scan LAN** to discover nearby SMB servers (mDNS + 445 + NetBIOS). Leave the share and subfolder blank to list disk shares at the mount root. On Windows, writable connections to a named share on port 445 use Windows mapping by default. |
+| NFS | Server `nas.example.org`, port `2049`, export `/volume1/media` | Built-in pure-Rust NFSv3 client supporting portmapper `111` and custom NFS ports. Leave `UID:GID` blank to default to `1000:1000`. |
 | FTP / FTPS | Server `ftp.example.org`, folder `/media` | Leave the folder blank for the login directory. Enable **Explicit FTPS** if available. Plain FTP sends credentials and data unencrypted. |
 | SFTP | Server `nas.example.org`, port `22`, folder `/srv/media` | Leave the folder blank for the login directory. Supports password login (including `keyboard-interactive` fallback) or a private key file with an optional passphrase. The server host key is pinned on first connect; changed keys are rejected until cleared in the editor. |
+| UPnP/DLNA | Device XML URL `http://192.168.1.10:8200/rootDesc.xml` | Click **Scan LAN** to discover media servers over SSDP or paste the description XML URL. Mounted read-only with the same adaptive read-ahead pipeline. |
 
-Seeking needs HTTP Range on WebDAV or REST on FTP/FTPS. Built-in SMB and SFTP natively support offset reads. FTP servers without restart support require a full file download on first access. Player buffering and Explorer thumbnails can also trigger reads. On Windows, cached ranges are cleared on normal unmount.
+Seeking needs HTTP Range on WebDAV / OpenList / DLNA or REST on FTP/FTPS. Built-in SMB, NFS and SFTP natively support offset reads. FTP servers without restart support require a full file download on first access. Player buffering and Explorer thumbnails can also trigger reads. On Windows, cached ranges are cleared on normal unmount.
 
 ### Share a folder over WebDAV
 
@@ -116,7 +120,7 @@ To store the key in a desktop Secret Service provider, enable **Use system keyri
 
 **Windows**
 
-- Windows DPAPI protects saved connections in `%LOCALAPPDATA%\RLink\profiles.dat`. The interface preference lives in `language.txt`, and pinned SFTP host keys live in `known_hosts.json`. Cached content under `mounts\` is stored as ordinary local files.
+- Windows DPAPI protects saved connections in `%LOCALAPPDATA%\RLink\profiles.dat`. The interface preference lives in `language.txt`, pinned SFTP host keys live in `known_hosts.json`, and the optional OpenList binary and data live in `openlist\` (logs at `openlist\openlist.log`). Cached content under `mounts\` is stored as ordinary local files.
 - For WebDAV, FTP, SFTP and built-in SMB mounts, close editors before unmounting. If an upload fails, the drive stays mounted. Check **Activity log**, resolve the error and try again. After an unexpected shutdown, check the cache for unsent files before deleting anything.
 - Remount a cached drive to see changes made on another device. Avoid concurrent edits to the same file. Windows filename restrictions apply.
 - For SMB account conflicts, use the same account as the existing Windows connection or enable **Compatibility mode**. Read-only SMB mounts and custom ports also use the built-in client.
@@ -212,9 +216,10 @@ Thank you to the people who build and maintain these projects. [CPUI](https://gi
 | Linux and macOS integration | [fuser](https://github.com/cberner/fuser), [macFUSE](https://macfuse.github.io/), [ksni](https://github.com/iovxw/ksni), [arboard](https://github.com/1Password/arboard), [keyring](https://crates.io/crates/keyring), [RustCrypto](https://github.com/RustCrypto/AEADs), [rustix](https://github.com/bytecodealliance/rustix), [sys-locale](https://crates.io/crates/sys-locale) |
 | Drive mapping and Cloud Files | [windows-rs](https://github.com/microsoft/windows-rs), [windows-sys](https://github.com/microsoft/windows-rs), [cloud-filter](https://github.com/ho-229/cloud-filter-rs) |
 | WebDAV and HTTP | [dav-server](https://github.com/messense/dav-server-rs), [ureq](https://github.com/algesten/ureq), [quick-xml](https://github.com/tafia/quick-xml), [hyper](https://github.com/hyperium/hyper), [hyper-util](https://github.com/hyperium/hyper-util) |
-| SMB, FTP, FTPS and SFTP | [smb-rs](https://github.com/afiffon/smb-rs), [SuppaFTP](https://github.com/veeso/suppaftp), [russh](https://github.com/warp-tech/russh), [russh-sftp](https://github.com/AspectUnk/russh-sftp) |
+| SMB, NFS, FTP, FTPS and SFTP | [smb-rs](https://github.com/afiffon/smb-rs), [nfs3_client](https://github.com/Vaiz/nfs3), [SuppaFTP](https://github.com/veeso/suppaftp), [russh](https://github.com/warp-tech/russh), [russh-sftp](https://github.com/AspectUnk/russh-sftp) |
 | Tray, menus and sign-in | [tray-icon](https://github.com/tauri-apps/tray-icon), [muda](https://github.com/tauri-apps/muda), [winreg](https://github.com/gentoo90/winreg-rs) |
 | Async tasks and events | [Rayon](https://github.com/rayon-rs/rayon), [Tokio](https://github.com/tokio-rs/tokio), [async-channel](https://github.com/smol-rs/async-channel) |
+| Cloud drive aggregation | [OpenList](https://github.com/OpenListTeam/OpenList) (independent third-party project, AGPL-3.0; not bundled or redistributed with RLink) |
 | Build and packaging | [Rust](https://www.rust-lang.org/), [resvg](https://github.com/linebender/resvg), [embed-resource](https://github.com/nabijaczleweli/rust-embed-resource), [WiX Toolset](https://github.com/wixtoolset/wix) |
 
 <details>

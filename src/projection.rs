@@ -87,7 +87,7 @@ impl Registration {
         let registration = CF_SYNC_REGISTRATION {
             StructSize: size_of::<CF_SYNC_REGISTRATION>() as u32,
             ProviderName: w!("RLink"),
-            ProviderVersion: w!("0.1.2"),
+            ProviderVersion: w!("0.2.0"),
             ..Default::default()
         };
         let policies = CF_SYNC_POLICIES {
@@ -194,7 +194,7 @@ struct Cursor {
 struct Shared {
     idle: Mutex<VecDeque<Cursor>>,
     reader_limit: usize,
-    smb: Option<Mutex<SmbReads>>,
+    reads: Option<Mutex<ReadAhead>>,
     spare: Mutex<Vec<u8>>,
     root: PathBuf,
     remote: Arc<dyn Remote>,
@@ -530,13 +530,51 @@ const READ_AHEAD: usize = 128 * 1024;
 const MAX_BLOCK: usize = 256 * 1024;
 const PAGE: usize = 4096;
 const SMB_WINDOW: usize = 512 * 1024;
+const DAV_INITIAL: usize = 512 * 1024;
+const DAV_STEP_1: usize = 2 * 1024 * 1024;
+const DAV_MAX_WINDOW: usize = 4 * 1024 * 1024;
+const DAV_BLOCK: usize = 512 * 1024;
 
-#[derive(Default)]
-struct SmbReads {
+#[derive(Clone, Copy)]
+struct ReadPolicy {
+    initial: usize,
+    step_1: usize,
+    max_ahead: usize,
+    block: usize,
+    stream_full_range: bool,
+}
+impl ReadPolicy {
+    const SMB: Self = Self {
+        initial: READ_AHEAD,
+        step_1: SMB_WINDOW,
+        max_ahead: SMB_WINDOW,
+        block: SMB_WINDOW,
+        stream_full_range: false,
+    };
+    const DAV: Self = Self {
+        initial: DAV_INITIAL,
+        step_1: DAV_STEP_1,
+        max_ahead: DAV_MAX_WINDOW,
+        block: DAV_BLOCK,
+        stream_full_range: true,
+    };
+}
+
+struct ReadAhead {
+    policy: ReadPolicy,
     next: Option<(i64, u64)>,
+    streak: u8,
     blocks: VecDeque<(i64, Range<u64>)>,
 }
-impl SmbReads {
+impl ReadAhead {
+    fn new(policy: ReadPolicy) -> Self {
+        Self {
+            policy,
+            next: None,
+            streak: 0,
+            blocks: VecDeque::new(),
+        }
+    }
     fn window(&mut self, id: i64, required: &Range<u64>, optional: Range<u64>, size: u64) -> u64 {
         // Windows can keep asking for individual pages at the old position
         // after a seek. Don't turn those probes into continuous prefetch.
@@ -546,13 +584,22 @@ impl SmbReads {
         let sequential = self.next.is_some_and(|(file, pos)| {
             file == id && required.start >= pos && required.start - pos <= READ_AHEAD as u64
         });
-        let ahead = if sequential { SMB_WINDOW } else { READ_AHEAD };
+        if sequential {
+            self.streak = self.streak.saturating_add(1);
+        } else {
+            self.streak = 0;
+        }
+        let ahead = match self.streak {
+            0 => self.policy.initial,
+            1 => self.policy.step_1,
+            _ => self.policy.max_ahead,
+        };
         let end = fetch_end(required.clone(), optional, size, ahead);
         self.next = Some((id, end));
         end
     }
 
-    // Validation can start inside write_at. Record only complete SMB blocks
+    // Validation can start inside write_at. Record only complete transferred blocks
     // ready for transfer. Eviction falls back to Windows' exact request.
     fn track(&mut self, id: i64, block: Range<u64>) {
         if self.blocks.len() == 16 {
@@ -593,8 +640,8 @@ impl SyncFilter for Provider {
         let range = i.file_range();
         // Acknowledge the whole transferred block once instead of round-tripping
         // through the filter for every 4 KiB page of the same read.
-        if let Some(smb) = &self.0.smb {
-            let block = smb.lock().unwrap().take_block(r.file_id(), &range);
+        if let Some(reads) = &self.0.reads {
+            let block = reads.lock().unwrap().take_block(r.file_id(), &range);
             if let Some(block) = block
                 && block.end > range.end
             {
@@ -617,16 +664,16 @@ impl SyncFilter for Provider {
             let mut pos = range.start;
             let id = r.file_id();
             let optional = info.optional_file_range();
-            let (end, limit) = match &self.0.smb {
-                Some(smb) => (
-                    smb.lock()
-                        .unwrap()
-                        .window(id, &range, optional, r.file_size()),
-                    SMB_WINDOW,
-                ),
+            let (end, limit, stream_full_range) = match &self.0.reads {
+                Some(reads) => {
+                    let mut state = reads.lock().unwrap();
+                    let end = state.window(id, &range, optional, r.file_size());
+                    (end, state.policy.block, state.policy.stream_full_range)
+                }
                 None => (
                     fetch_end(range, optional, r.file_size(), READ_AHEAD),
                     MAX_BLOCK,
+                    false,
                 ),
             };
             if pos >= end {
@@ -647,9 +694,14 @@ impl SyncFilter for Provider {
                 while filled < n {
                     let at = pos + filled as u64;
                     let reused = stream.is_some();
+                    let req_end = if stream_full_range {
+                        end
+                    } else {
+                        pos + n as u64
+                    };
                     let mut source = match stream.take() {
                         Some(s) => s,
-                        None => self.0.remote.reader(&path, at, pos + n as u64)?,
+                        None => self.0.remote.reader(&path, at, req_end)?,
                     };
                     ensure!(source.end() > at, lang::changed());
                     let count = (source.end() - at).min((n - filled) as u64) as usize;
@@ -667,13 +719,13 @@ impl SyncFilter for Provider {
                     }
                 }
                 let block = pos..pos + n as u64;
-                let batch = self.0.smb.as_ref().filter(|_| n > PAGE);
-                if let Some(smb) = batch {
-                    smb.lock().unwrap().track(id, block.clone());
+                let batch = self.0.reads.as_ref().filter(|_| n > PAGE);
+                if let Some(reads) = batch {
+                    reads.lock().unwrap().track(id, block.clone());
                 }
                 if let Err(e) = t.write_at(&buf[..n], pos) {
-                    if let Some(smb) = batch {
-                        smb.lock().unwrap().take_block(id, &block);
+                    if let Some(reads) = batch {
+                        reads.lock().unwrap().take_block(id, &block);
                     }
                     // A player may cancel pending reads on seek. Never fail its newer request.
                     if cancelled(&e) {
@@ -757,14 +809,24 @@ impl Mount {
         let registration = Registration::register(&root, remote.random_access())?;
         let shared = Arc::new(Shared {
             root,
-            reader_limit: if p.kind == crate::model::Kind::Ftp && remote.random_access() {
+            reader_limit: if matches!(
+                p.kind,
+                crate::model::Kind::Dav | crate::model::Kind::OpenList | crate::model::Kind::Dlna
+            ) || (p.kind == crate::model::Kind::Ftp && remote.random_access())
+            {
                 2
             } else {
                 1
             },
             remote,
             idle: Mutex::default(),
-            smb: (p.kind == crate::model::Kind::Smb).then(Mutex::default),
+            reads: match p.kind {
+                crate::model::Kind::Smb => Some(Mutex::new(ReadAhead::new(ReadPolicy::SMB))),
+                crate::model::Kind::Dav
+                | crate::model::Kind::OpenList
+                | crate::model::Kind::Dlna => Some(Mutex::new(ReadAhead::new(ReadPolicy::DAV))),
+                _ => None,
+            },
             spare: Mutex::default(),
             readonly: p.readonly,
             index: Mutex::default(),
@@ -861,9 +923,9 @@ mod tests {
 
     #[test]
     fn smb_prefetch_follows_the_player_and_stays_within_windows_ranges() {
-        let mut reads = SmbReads::default();
+        let mut reads = ReadAhead::new(ReadPolicy::SMB);
         let size = 20_000_000_000;
-        let window = |reads: &mut SmbReads, id, start, len| {
+        let window = |reads: &mut ReadAhead, id, start, len| {
             reads.window(id, &(start..start + len), start + len..size, size)
         };
         let first = window(&mut reads, 1, 0, 65536);
@@ -884,8 +946,28 @@ mod tests {
     }
 
     #[test]
+    fn dav_prefetch_ramps_up_for_sequential_reads_and_resets_on_seek() {
+        let mut reads = ReadAhead::new(ReadPolicy::DAV);
+        let size = 20_000_000_000;
+        let window = |reads: &mut ReadAhead, id, start, len| {
+            reads.window(id, &(start..start + len), start + len..size, size)
+        };
+        let r1 = window(&mut reads, 1, 0, 65536);
+        assert_eq!(r1, DAV_INITIAL as u64);
+        let r2 = window(&mut reads, 1, r1, 65536);
+        assert_eq!(r2 - r1, DAV_STEP_1 as u64);
+        let r3 = window(&mut reads, 1, r2, 65536);
+        assert_eq!(r3 - r2, DAV_MAX_WINDOW as u64);
+        let seek = 8 * 1024 * 1024 * 1024;
+        let r4 = window(&mut reads, 1, seek, 65536);
+        assert_eq!(r4 - seek, DAV_INITIAL as u64);
+        assert_eq!(window(&mut reads, 1, r3, 4096), r3 + 4096);
+        assert_eq!(window(&mut reads, 2, r4, 65536) - r4, DAV_INITIAL as u64);
+    }
+
+    #[test]
     fn smb_validation_is_scoped_to_one_file_and_one_completed_block() {
-        let mut reads = SmbReads::default();
+        let mut reads = ReadAhead::new(ReadPolicy::SMB);
         reads.track(1, 0..131072);
         assert_eq!(reads.take_block(2, &(0..4096)), None);
         assert_eq!(reads.take_block(1, &(0..262144)), None);

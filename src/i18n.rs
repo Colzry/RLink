@@ -340,9 +340,12 @@ pub(super) struct Pack {
     pub new_share: &'static str,
     pub quick_add: &'static str,
     pub dav_description: &'static str,
+    pub openlist_description: &'static str,
     pub smb_description: &'static str,
+    pub nfs_description: &'static str,
     pub ftp_description: &'static str,
     pub sftp_description: &'static str,
+    pub dlna_description: &'static str,
     pub share_description: &'static str,
     pub saved: &'static str,
     pub search: &'static str,
@@ -527,6 +530,7 @@ pub(super) struct Pack {
     pub not_remote: &'static str,
     pub unsupported_name: &'static str,
     pub dav_xml: &'static str,
+    pub dav_redirect: &'static str,
     pub file_size: &'static str,
     pub missing_range: &'static str,
     pub wrong_offset: &'static str,
@@ -545,8 +549,55 @@ pub(super) struct Pack {
     pub sftp_connect: &'static str,
     pub sftp_host_store: &'static str,
     pub sftp_host_key_rejected: &'static str,
+    pub openlist_help_managed: &'static str,
+    pub openlist_help_external: &'static str,
+    pub openlist_managed: &'static str,
+    pub openlist_bin: &'static str,
+    pub openlist_bin_hint: &'static str,
+    pub openlist_download: &'static str,
+    pub openlist_update: &'static str,
+    pub openlist_not_installed: &'static str,
+    pub openlist_extracting: &'static str,
+    pub openlist_manage: &'static str,
+    pub openlist_path_hint: &'static str,
+    pub openlist_server_hint: &'static str,
+    pub openlist_bin_invalid: &'static str,
+    pub openlist_bin_missing: &'static str,
+    pub openlist_password_required: &'static str,
+    pub openlist_asset_missing: &'static str,
+    pub openlist_extract_failed: &'static str,
+    pub openlist_start_failed: &'static str,
+    pub openlist_running: &'static str,
+    pub openlist_no_storage: &'static str,
+    pub openlist_stop: &'static str,
+    pub openlist_stopped: &'static str,
+    pub nfs_help: &'static str,
+    pub nfs_export: &'static str,
+    pub nfs_uid_gid: &'static str,
+    pub nfs_uid_invalid: &'static str,
+    pub nfs_connect: &'static str,
+    pub dlna_help: &'static str,
+    pub dlna_devices: &'static str,
+    pub dlna_scan: &'static str,
+    pub dlna_scan_hint: &'static str,
+    pub dlna_url: &'static str,
+    pub dlna_none_found: &'static str,
+    pub dlna_no_service: &'static str,
+    pub dlna_discover_failed: &'static str,
+    pub dlna_connect: &'static str,
+    pub dlna_xml: &'static str,
+    pub dlna_readonly: &'static str,
+    pub smb_scan_hint: &'static str,
+    pub smb_none_found: &'static str,
 
     // Formatted templates
+    pub smb_found: &'static str,
+    pub dlna_found: &'static str,
+    pub openlist_installed: &'static str,
+    pub openlist_downloaded: &'static str,
+    pub openlist_downloading_percent: &'static str,
+    pub openlist_downloading_bytes: &'static str,
+    pub openlist_port_mismatch: &'static str,
     pub sftp_host_key_changed: &'static str,
     pub update_available: &'static str,
     pub update_http: &'static str,
@@ -664,9 +715,12 @@ plain! {
     new_share => new_share;
     quick_add => quick_add;
     dav_description => dav_description;
+    openlist_description => openlist_description;
     smb_description => smb_description;
+    nfs_description => nfs_description;
     ftp_description => ftp_description;
     sftp_description => sftp_description;
+    dlna_description => dlna_description;
     share_description => share_description;
     saved => saved;
     search => search;
@@ -866,6 +920,7 @@ plain! {
     not_remote => not_remote;
     unsupported_name => unsupported_name;
     dav_xml => dav_xml;
+    dav_redirect => dav_redirect;
     file_size => file_size;
     missing_range => missing_range;
     wrong_offset => wrong_offset;
@@ -884,9 +939,56 @@ plain! {
     sftp_connect => sftp_connect;
     sftp_host_store => sftp_host_store;
     sftp_host_key_rejected => sftp_host_key_rejected;
+    openlist_help_managed => openlist_help_managed;
+    openlist_help_external => openlist_help_external;
+    openlist_managed => openlist_managed;
+    openlist_bin => openlist_bin;
+    openlist_bin_hint => openlist_bin_hint;
+    openlist_download => openlist_download;
+    openlist_update => openlist_update;
+    openlist_not_installed => openlist_not_installed;
+    openlist_extracting => openlist_extracting;
+    openlist_manage => openlist_manage;
+    openlist_path_hint => openlist_path_hint;
+    openlist_server_hint => openlist_server_hint;
+    openlist_bin_invalid => openlist_bin_invalid;
+    openlist_bin_missing => openlist_bin_missing;
+    openlist_password_required => openlist_password_required;
+    openlist_asset_missing => openlist_asset_missing;
+    openlist_extract_failed => openlist_extract_failed;
+    openlist_start_failed => openlist_start_failed;
+    openlist_running => openlist_running;
+    openlist_no_storage => openlist_no_storage;
+    openlist_stop => openlist_stop;
+    openlist_stopped => openlist_stopped;
+    nfs_help => nfs_help;
+    nfs_export => nfs_export;
+    nfs_uid_gid => nfs_uid_gid;
+    nfs_uid_invalid => nfs_uid_invalid;
+    nfs_connect => nfs_connect;
+    dlna_help => dlna_help;
+    dlna_devices => dlna_devices;
+    dlna_scan => dlna_scan;
+    dlna_scan_hint => dlna_scan_hint;
+    dlna_url => dlna_url;
+    dlna_none_found => dlna_none_found;
+    dlna_no_service => dlna_no_service;
+    dlna_discover_failed => dlna_discover_failed;
+    dlna_connect => dlna_connect;
+    dlna_xml => dlna_xml;
+    dlna_readonly => dlna_readonly;
+    smb_scan_hint => smb_scan_hint;
+    smb_none_found => smb_none_found;
 }
 
 tmpl! {
+    smb_found(count) => [("count", count.to_string())];
+    dlna_found(count) => [("count", count.to_string())];
+    openlist_installed(version) => [("version", version.to_string())];
+    openlist_downloaded(version) => [("version", version.to_string())];
+    openlist_downloading_percent(percent) => [("percent", percent.to_string())];
+    openlist_downloading_bytes(mb) => [("mb", mb.to_string())];
+    openlist_port_mismatch(port) => [("port", port.to_string())];
     sftp_host_key_changed(expected, actual) => [("expected", expected.to_string()), ("actual", actual.to_string())];
     update_available(version) => [("version", version.to_string())];
     update_http(status) => [("status", status.to_string())];
@@ -1036,6 +1138,13 @@ mod tests {
         let base = Language::English.pack();
         let pairs = |p: &Pack| -> Vec<(&'static str, &'static str)> {
             vec![
+                ("smb_found", p.smb_found),
+                ("dlna_found", p.dlna_found),
+                ("openlist_installed", p.openlist_installed),
+                ("openlist_downloaded", p.openlist_downloaded),
+                ("openlist_downloading_percent", p.openlist_downloading_percent),
+                ("openlist_downloading_bytes", p.openlist_downloading_bytes),
+                ("openlist_port_mismatch", p.openlist_port_mismatch),
                 ("sftp_host_key_changed", p.sftp_host_key_changed),
                 ("update_available", p.update_available),
                 ("update_http", p.update_http),

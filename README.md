@@ -20,17 +20,18 @@
 
 ## 主要功能
 
-- **挂载远程目录。** 将 WebDAV、SMB、FTP / 显式 FTPS 或 SFTP 挂载为 Windows 盘符、Linux 或 macOS 目录，连接成功后自动打开文件管理器。
-- **按需读取。** WebDAV、内置 SMB 客户端、SFTP 以及支持断点续传的 FTP/FTPS 可按播放器请求读取视频片段。
+- **挂载远程目录。** 将 WebDAV、OpenList（网盘聚合）、SMB、NFS（NFSv3）、FTP / 显式 FTPS、SFTP 或 UPnP/DLNA（只读）挂载为 Windows 盘符、Linux 或 macOS 目录，连接成功后自动打开文件管理器。
+- **按需读取与大视频优化。** WebDAV / OpenList / DLNA 支持跨源 302 直链重定向（自动剥离凭据）、短时直链缓存与顺序播放自适应大窗口（`512 KiB → 2 MiB → 4 MiB`）+ 块级校验批处理；内置 SMB、NFS 与 SFTP 原生支持按偏移读取，FTP/FTPS 支持断点续传时按需读取片段。
+- **局域网设备扫描。** SMB 支持 mDNS、TCP 445 与 NetBIOS 自动扫描，UPnP/DLNA 支持 SSDP 局域网发现，选中设备即可一键回填连接信息。
 - **本地分享。** 自行选择文件夹、监听地址、端口和登录凭据，默认只读。
 - **后台运行。** 从托盘管理挂载和分享，按连接选择登录后自动恢复的项目。
 - **18 种界面语言。** 默认跟随系统语言，支持在设置中通过下拉列表切换简繁中文、英语、日语、韩语、德语、西班牙语、法语、葡萄牙语、意大利语、俄语、阿拉伯语、印地语、印尼语、泰语、越南语、荷兰语和波兰语，主窗口和托盘菜单同步生效。
 
-## v0.1.2 更新
+## v0.2.0 更新
 
-新增 SFTP 协议支持（密码、私钥文件及可选口令、TOFU 主机指纹固定校验），升级检查更新为应用内下载、SHA-256 校验后自动安装重启，并新增 18 种界面语言及下拉列表切换。
+新增 OpenList 网盘聚合挂载（含 302 直链缓存与自适应大窗口优化）、纯 Rust NFSv3 与只读 UPnP/DLNA 支持，新增 SMB 与 DLNA 局域网扫描，并将气泡提示改为顶部居中、优化多项表单交互与全部 18 种语言文案。
 
-[下载 v0.1.2](https://github.com/Colzry/RLink/releases/tag/v0.1.2) · [完整更新日志](docs/releases/v0.1.2.md)
+[下载 v0.2.0](https://github.com/Colzry/RLink/releases/tag/v0.2.0) · [完整更新日志](docs/releases/v0.2.0.md)
 
 ## 快速上手
 
@@ -40,8 +41,8 @@
 
 | 文件 | 适用场景 |
 | --- | --- |
-| `RLink-0.1.2-x64-setup.exe` | 首页直接显示安装目录。可编辑路径或点击 **Browse** 选择文件夹，再点击 **Install** |
-| `RLink-0.1.2-x64.msi` | 通过 Windows Installer 打开相同的安装向导 |
+| `RLink-0.2.0-x64-setup.exe` | 首页直接显示安装目录。可编辑路径或点击 **Browse** 选择文件夹，再点击 **Install** |
+| `RLink-0.2.0-x64.msi` | 通过 Windows Installer 打开相同的安装向导 |
 | `RLink.exe` | 免安装，直接运行 |
 
 两个安装包均可离线使用，默认安装到 `C:\Program Files\RLink`，供所有用户使用。安装时可能需要管理员确认。选择 `D:\Apps` 后，向导会自动补上 `RLink`，已有同名目录时不会重复添加。默认创建开始菜单和桌面快捷方式，取消勾选 **Create a desktop shortcut** 即可跳过桌面快捷方式。
@@ -74,12 +75,15 @@ Linux 和 macOS 使用内置协议客户端，通过 FUSE 挂载远程目录。
 
 | 协议 | 填写示例 | 说明 |
 | --- | --- | --- |
-| WebDAV | `https://cloud.example.org/dav/` | 填写最终服务地址。单独填写的端口优先，留空则沿用地址中的端口或 HTTP/HTTPS 默认端口。 |
-| SMB | 服务器 `nas.example.org`，共享名 `Public/Photos` | 共享名和子目录可留空。留空时，挂载根目录列出服务器公开的磁盘共享。若服务器禁止列举共享，请填写共享名。Windows 指定共享时，445 端口的可写连接默认由 Windows 映射。 |
+| WebDAV | `https://cloud.example.org/dav/` | 填写最终服务地址。单独填写的端口优先，留空则沿用地址中的端口或 HTTP/HTTPS 默认端口。支持跨源 302 直链重定向（不向第三方域名泄露认证头）。 |
+| OpenList | 托管模式（默认 `127.0.0.1:5244`）或外部地址 `https://pan.example.com` | **托管模式**按需从官方 GitHub Releases 下载并校验未修改的 OpenList 程序，自动初始化仅监听本机 `127.0.0.1` 的实例。可先在表单顶部提示引导下点击「管理网盘」打开后台添加夸克、阿里云盘、115、百度网盘、OneDrive 等，再保存并挂载；编辑态可点击「停止 OpenList」关闭，卸载全部托管连接或退出 RLink 时也会自动停止。**外部模式**直接填入服务地址并自动补全 `/dav/`（支持 302 直链）。 |
+| SMB | 服务器 `nas.example.org`，共享名 `Public/Photos` | 可点击「扫描局域网」自动发现附近 SMB 设备（mDNS + 445 + NetBIOS）。共享名和子目录可留空，留空时列出服务器公开的磁盘共享。Windows 指定共享时，445 端口的可写连接默认由 Windows 映射。 |
+| NFS | 服务器 `nas.example.org`，端口 `2049`，导出路径 `/volume1/media` | 内置纯 Rust NFSv3 客户端，支持端口映射 `111` 与自定义 NFS 端口；`UID:GID` 留空时默认使用 `1000:1000`。 |
 | FTP / FTPS | 服务器 `ftp.example.org`，远程目录 `/media` | 目录留空时使用登录目录。普通 FTP 明文传输账号和数据，服务器支持时建议开启「显式 FTPS」。 |
 | SFTP | 服务器 `nas.example.org`，端口 `22`，远程目录 `/srv/media` | 目录留空时使用登录目录。支持密码（含 `keyboard-interactive` 回退）或私钥文件（可选口令）登录。首次连接自动记录服务器指纹，变更时拒绝连接，可在编辑连接中清除。 |
+| UPnP/DLNA | 设备描述 URL `http://192.168.1.10:8200/rootDesc.xml` | 可点击「扫描局域网」通过 SSDP 自动发现媒体服务器，也可手动粘贴描述 XML 地址。强制只读挂载，复用自适应大窗口读取视频流。 |
 
-跳转播放需要 WebDAV 服务端支持 HTTP Range，或 FTP/FTPS 服务端支持 REST；内置 SMB 和 SFTP 原生支持按偏移读取。若 FTP 服务端不支持断点读取，首次访问会完整缓存文件。播放器的预读、资源管理器生成缩略图等操作也会触发读取。Windows 云文件的已读片段保留在本地，正常卸载后清理。
+跳转播放需要 WebDAV / OpenList / DLNA 服务端支持 HTTP Range，或 FTP/FTPS 服务端支持 REST；内置 SMB、NFS 和 SFTP 原生支持按偏移读取。若 FTP 服务端不支持断点读取，首次访问会完整缓存文件。播放器的预读、资源管理器生成缩略图等操作也会触发读取。Windows 云文件的已读片段保留在本地，正常卸载后清理。
 
 ### 通过 WebDAV 分享本地文件夹
 
@@ -116,7 +120,7 @@ Linux 默认使用本地随机密钥加密连接配置。首次保存时，RLink
 
 **Windows**
 
-- 连接配置保存在 `%LOCALAPPDATA%\RLink\profiles.dat`，由 Windows DPAPI 为当前用户加密。语言偏好单独保存在 `language.txt`，SFTP 主机指纹保存在 `known_hosts.json`。文件内容缓存在 `mounts\` 下，按普通本地文件存储。
+- 连接配置保存在 `%LOCALAPPDATA%\RLink\profiles.dat`，由 Windows DPAPI 为当前用户加密。语言偏好单独保存在 `language.txt`，SFTP 主机指纹保存在 `known_hosts.json`，按需下载的 OpenList 程序与数据位于 `openlist\`（运行日志在 `openlist\openlist.log`）。文件内容缓存在 `mounts\` 下，按普通本地文件存储。
 - WebDAV、FTP、SFTP 和内置 SMB 挂载会在后台写回改动。卸载前请先关闭正在编辑的文件。上传失败时盘符会保留，可查看「运行日志」，解决问题后再次卸载。异常退出后，清理缓存前请先检查是否有未上传的文件。
 - 其他设备修改了文件时，重新挂载即可刷新已缓存的目录。避免同时在多台设备编辑同一个文件。文件名需符合 Windows 命名规则。
 - SMB 提示账号冲突时，可使用 Windows 已连接的账号，或开启「兼容模式」。只读 SMB 和非标准端口也会使用内置客户端。
@@ -212,9 +216,10 @@ Remove-Item Env:RLINK_DOC_IMAGES
 | Linux 与 macOS 集成 | [fuser](https://github.com/cberner/fuser)、[macFUSE](https://macfuse.github.io/)、[ksni](https://github.com/iovxw/ksni)、[arboard](https://github.com/1Password/arboard)、[keyring](https://crates.io/crates/keyring)、[RustCrypto](https://github.com/RustCrypto/AEADs)、[rustix](https://github.com/bytecodealliance/rustix)、[sys-locale](https://crates.io/crates/sys-locale) |
 | 盘符映射与云文件 | [windows-rs](https://github.com/microsoft/windows-rs)、[windows-sys](https://github.com/microsoft/windows-rs)、[cloud-filter](https://github.com/ho-229/cloud-filter-rs) |
 | WebDAV 与 HTTP | [dav-server](https://github.com/messense/dav-server-rs)、[ureq](https://github.com/algesten/ureq)、[quick-xml](https://github.com/tafia/quick-xml)、[hyper](https://github.com/hyperium/hyper)、[hyper-util](https://github.com/hyperium/hyper-util) |
-| SMB、FTP、FTPS 与 SFTP | [smb-rs](https://github.com/afiffon/smb-rs)、[SuppaFTP](https://github.com/veeso/suppaftp)、[russh](https://github.com/warp-tech/russh)、[russh-sftp](https://github.com/AspectUnk/russh-sftp) |
+| SMB、NFS、FTP、FTPS 与 SFTP | [smb-rs](https://github.com/afiffon/smb-rs)、[nfs3_client](https://github.com/Vaiz/nfs3)、[SuppaFTP](https://github.com/veeso/suppaftp)、[russh](https://github.com/warp-tech/russh)、[russh-sftp](https://github.com/AspectUnk/russh-sftp) |
 | 托盘、菜单与开机自启动 | [tray-icon](https://github.com/tauri-apps/tray-icon)、[muda](https://github.com/tauri-apps/muda)、[winreg](https://github.com/gentoo90/winreg-rs) |
 | 异步任务与事件 | [Rayon](https://github.com/rayon-rs/rayon)、[Tokio](https://github.com/tokio-rs/tokio)、[async-channel](https://github.com/smol-rs/async-channel) |
+| 外部网盘聚合 | [OpenList](https://github.com/OpenListTeam/OpenList)（独立第三方项目，AGPL-3.0；RLink 不包含也不再分发其源码或程序） |
 | 构建与打包 | [Rust](https://www.rust-lang.org/)、[resvg](https://github.com/linebender/resvg)、[embed-resource](https://github.com/nabijaczleweli/rust-embed-resource)、[WiX Toolset](https://github.com/wixtoolset/wix) |
 
 <details>

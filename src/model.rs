@@ -16,9 +16,12 @@ use windows_sys::Win32::{
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Debug)]
 pub enum Kind {
     Dav,
+    OpenList,
     Smb,
+    Nfs,
     Ftp,
     Sftp,
+    Dlna,
     Share,
 }
 
@@ -26,16 +29,21 @@ impl Kind {
     pub fn label(self) -> &'static str {
         match self {
             Self::Dav => "WebDAV",
+            Self::OpenList => "OpenList",
             Self::Smb => "SMB",
+            Self::Nfs => "NFS",
             Self::Ftp => "FTP",
             Self::Sftp => "SFTP",
+            Self::Dlna => "UPnP/DLNA",
             Self::Share => lang::local_share(),
         }
     }
     pub fn port(self) -> u16 {
         match self {
-            Self::Dav => 0,
+            Self::Dav | Self::Dlna => 0,
+            Self::OpenList => 5244,
             Self::Smb => 445,
+            Self::Nfs => 2049,
             Self::Ftp => 21,
             Self::Sftp => 22,
             Self::Share => 8080,
@@ -57,6 +65,10 @@ pub struct Profile {
     pub ftps: bool,
     #[serde(default)]
     pub key_path: String,
+    #[serde(default)]
+    pub openlist_managed: bool,
+    #[serde(default)]
+    pub openlist_bin: String,
     #[serde(default)]
     pub inplace: bool,
     #[serde(default)]
@@ -109,26 +121,52 @@ impl Profile {
                 port += 1
             }
         }
+        let existing_openlist = (kind == Kind::OpenList)
+            .then(|| {
+                others
+                    .iter()
+                    .find(|p| p.kind == Kind::OpenList && p.openlist_managed)
+            })
+            .flatten();
+        if let Some(existing) = existing_openlist {
+            port = existing.port;
+        }
         Self {
             id: getrandom::u64().expect("system RNG"),
             kind,
             name: String::new(),
-            host: if kind == Kind::Share {
+            host: if kind == Kind::Share || kind == Kind::OpenList {
                 "127.0.0.1".into()
             } else {
                 String::new()
             },
             port,
             path: String::new(),
-            user: String::new(),
-            password: String::new(),
+            user: if kind == Kind::OpenList {
+                existing_openlist
+                    .map(|p| p.user.clone())
+                    .unwrap_or_else(|| "admin".into())
+            } else {
+                String::new()
+            },
+            password: if kind == Kind::OpenList {
+                existing_openlist
+                    .map(|p| p.password.clone())
+                    .unwrap_or_else(crate::openlist::generate_password)
+            } else {
+                String::new()
+            },
             domain: String::new(),
             ftps: false,
             key_path: String::new(),
+            openlist_managed: kind == Kind::OpenList,
+            openlist_bin: existing_openlist
+                .map(|p| p.openlist_bin.clone())
+                .unwrap_or_default(),
             inplace: false,
             compatibility: false,
             drive,
-            readonly: kind == Kind::Share,
+            readonly: matches!(kind, Kind::Share | Kind::Dlna),
             auto: false,
         }
     }
@@ -157,9 +195,28 @@ impl Profile {
     pub fn share(&self) -> bool {
         self.kind == Kind::Share
     }
+    pub fn openlist_managed(&self) -> bool {
+        self.kind == Kind::OpenList && self.openlist_managed
+    }
+    fn append_remote_path(url: &mut url::Url, path: &str) {
+        let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        if let Ok(mut out) = url.path_segments_mut() {
+            out.pop_if_empty();
+            out.extend(segments);
+            out.push("");
+        }
+    }
     // Older profiles stored the entire URL in host with port = 0. Keep accepting
     // pasted URLs, but let a non-empty port field override the embedded port.
     pub fn dav_url(&self) -> Result<url::Url> {
+        if self.openlist_managed() {
+            ensure!(self.port > 0, lang::bad_port());
+            let mut url = url::Url::parse(&format!("http://127.0.0.1:{}/dav/", self.port))?;
+            if !self.path.trim_matches('/').is_empty() {
+                Self::append_remote_path(&mut url, &self.path);
+            }
+            return Ok(url);
+        }
         let mut url = url::Url::parse(&self.host).context(lang::full_url())?;
         ensure!(
             matches!(url.scheme(), "https" | "http")
@@ -175,25 +232,71 @@ impl Profile {
                 .map_err(|_| anyhow::anyhow!(lang::invalid_port()))?;
         }
         ensure!(url.port() != Some(0), lang::bad_port());
+        if self.kind == Kind::OpenList {
+            let trimmed = url.path().trim_end_matches('/');
+            let has_dav = trimmed == "/dav" || trimmed.ends_with("/dav") || trimmed.contains("/dav/");
+            if !has_dav && let Ok(mut segs) = url.path_segments_mut() {
+                segs.pop_if_empty();
+                segs.push("dav");
+            }
+            if !self.path.trim_matches('/').is_empty() {
+                Self::append_remote_path(&mut url, &self.path);
+            } else if !url.path().ends_with('/')
+                && let Ok(mut segs) = url.path_segments_mut()
+            {
+                segs.push("");
+            }
+        }
         Ok(url)
     }
-    pub fn dav_fields(&self) -> Result<(String, String)> {
+    pub fn admin_url(&self) -> Result<String> {
+        if self.openlist_managed() {
+            ensure!(self.port > 0, lang::bad_port());
+            return Ok(format!("http://127.0.0.1:{}/", self.port));
+        }
         let mut url = self.dav_url()?;
+        let prefix: Vec<String> = url
+            .path_segments()
+            .into_iter()
+            .flatten()
+            .take_while(|s| *s != "dav")
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
+        if let Ok(mut segs) = url.path_segments_mut() {
+            segs.clear();
+            segs.extend(prefix);
+            segs.push("");
+        }
+        Ok(url.into())
+    }
+    pub fn dav_fields(&self) -> Result<(String, String)> {
+        let mut url = if self.kind == Kind::OpenList && !self.openlist_managed {
+            let mut url = url::Url::parse(&self.host).context(lang::full_url())?;
+            if self.port != 0 {
+                url.set_port(Some(self.port))
+                    .map_err(|_| anyhow::anyhow!(lang::invalid_port()))?;
+            }
+            url
+        } else {
+            self.dav_url()?
+        };
         let port = url.port().map(|v| v.to_string()).unwrap_or_default();
         let _ = url.set_port(None);
         Ok((url.into(), port))
     }
     pub fn address(&self) -> String {
         match self.kind {
-            Kind::Dav => self
+            Kind::Dav | Kind::OpenList | Kind::Dlna => self
                 .dav_url()
                 .map(String::from)
                 .unwrap_or_else(|_| self.host.clone()),
             Kind::Share => format!("http://{}:{}/", self.host, self.port),
-            Kind::Smb | Kind::Ftp | Kind::Sftp => format!(
+            Kind::Smb | Kind::Nfs | Kind::Ftp | Kind::Sftp => format!(
                 "{}://{}:{}/{}",
                 match self.kind {
                     Kind::Smb => "smb",
+                    Kind::Nfs => "nfs",
                     Kind::Sftp => "sftp",
                     _ if self.ftps => "ftps",
                     _ => "ftp",
@@ -214,6 +317,7 @@ impl Profile {
             &self.password,
             &self.domain,
             &self.key_path,
+            &self.openlist_bin,
         ] {
             ensure!(!field.chars().any(char::is_control), lang::control_chars());
         }
@@ -231,7 +335,9 @@ impl Profile {
                 lang::drive_required()
             );
         }
-        if self.kind != Kind::Dav {
+        if !matches!(self.kind, Kind::Dav | Kind::Dlna)
+            && !(self.kind == Kind::OpenList && !self.openlist_managed)
+        {
             ensure!(self.port > 0, lang::bad_port())
         }
         match self.kind {
@@ -242,7 +348,33 @@ impl Profile {
                     lang::user_required()
                 );
             }
-            Kind::Smb | Kind::Ftp | Kind::Sftp => {
+            Kind::Dlna => {
+                self.dav_url()?;
+                ensure!(self.readonly, lang::dlna_readonly());
+            }
+            Kind::OpenList => {
+                ensure!(
+                    !self.path.contains(['\\', ':'])
+                        && !self.path.split('/').any(|s| matches!(s, "." | "..")),
+                    lang::invalid_path()
+                );
+                if self.openlist_managed {
+                    ensure!(
+                        self.openlist_bin.is_empty()
+                            || Path::new(&self.openlist_bin).is_absolute(),
+                        lang::openlist_bin_invalid()
+                    );
+                    ensure!(!self.user.is_empty(), lang::user_required());
+                    ensure!(!self.password.is_empty(), lang::openlist_password_required());
+                } else {
+                    self.dav_url()?;
+                    ensure!(
+                        self.password.is_empty() || !self.user.is_empty(),
+                        lang::user_required()
+                    );
+                }
+            }
+            Kind::Smb | Kind::Nfs | Kind::Ftp | Kind::Sftp => {
                 ensure!(
                     !self.host.is_empty()
                         && !self.host.contains([':', '/', '\\', '@', ' ', '?', '#'])
@@ -254,7 +386,9 @@ impl Profile {
                         && !self.path.split('/').any(|s| matches!(s, "." | "..")),
                     lang::invalid_path()
                 );
-                if self.kind == Kind::Sftp {
+                if self.kind == Kind::Nfs {
+                    crate::remote::nfs::parse_uid_gid(&self.user)?;
+                } else if self.kind == Kind::Sftp {
                     ensure!(!self.user.is_empty(), lang::sftp_user_required());
                     ensure!(
                         self.key_path.is_empty() || Path::new(&self.key_path).is_absolute(),

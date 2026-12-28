@@ -72,6 +72,7 @@ pub struct Workspace {
     confirm: Option<Confirmation>,
     profiles: Vec<Profile>,
     sessions: HashMap<u64, Session>,
+    openlist_admin: Option<rlink::openlist::Lease>,
     pending: HashSet<u64>,
     failed: HashSet<u64>,
     logs: VecDeque<(String, bool, String)>,
@@ -113,6 +114,7 @@ impl Workspace {
             confirm: None,
             profiles,
             sessions: HashMap::new(),
+            openlist_admin: None,
             pending: HashSet::new(),
             failed: HashSet::new(),
             logs: VecDeque::new(),
@@ -339,6 +341,7 @@ impl Workspace {
                 || old.user != p.user
                 || old.domain != p.domain
                 || old.key_path != p.key_path
+                || old.openlist_managed != p.openlist_managed
             {
                 p.id = getrandom::u64().unwrap()
             }
@@ -356,6 +359,7 @@ impl Workspace {
         if start {
             self.toggle(p.id)
         } else {
+            self.openlist_admin = None;
             self.notify(false, lang::saved_name(&p.name))
         }
         Ok(())
@@ -393,6 +397,9 @@ impl Workspace {
                 this.pending.remove(&id);
                 if let Some(s) = session {
                     this.sessions.insert(id, s);
+                }
+                if !stop && this.profile(id).openlist_managed() {
+                    this.openlist_admin = None;
                 }
                 let name = this.profile(id).name.clone();
                 match outcome {
@@ -508,7 +515,7 @@ impl App for Workspace {
             }
         }
         self.render(ui);
-        ui.set_toast_position(cpui::ToastPosition::TopRight);
+        ui.set_toast_position(cpui::ToastPosition::TopCenter);
         for (deadline, bad, text) in self.toasts.drain(..) {
             if let Some(left) = deadline.checked_duration_since(Instant::now()) {
                 let toast = ui.toast(text).duration(left);

@@ -3,8 +3,12 @@ use crate::i18n as lang;
 use anyhow::Context;
 use serde::Deserialize;
 use std::{
-    sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
+    collections::HashMap,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
 };
 use ureq::{
     Body,
@@ -39,12 +43,31 @@ struct Resource {
     collection: Option<()>,
 }
 
+struct CachedRedirect {
+    url: Url,
+    allow_auth: bool,
+    expires: Instant,
+}
+
 pub struct Dav {
     base: Url,
     auth: Option<String>,
     http: ureq::Agent,
     ignores_end: AtomicBool,
+    redirects: Mutex<HashMap<String, CachedRedirect>>,
 }
+const MAX_REDIRECTS: usize = 5;
+const REDIRECT_TTL: Duration = Duration::from_secs(90);
+const MAX_CACHED_REDIRECTS: usize = 64;
+
+fn same_origin(a: &Url, b: &Url) -> bool {
+    a.scheme().eq_ignore_ascii_case(b.scheme())
+        && a.host_str()
+            .zip(b.host_str())
+            .is_some_and(|(ha, hb)| ha.eq_ignore_ascii_case(hb))
+        && a.port_or_known_default() == b.port_or_known_default()
+}
+
 impl Dav {
     pub fn new(p: &Profile) -> Result<Self> {
         let mut base = p.dav_url()?;
@@ -55,6 +78,7 @@ impl Dav {
             .allow_non_standard_methods(true)
             .proxy(None)
             .max_redirects(0)
+            .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(12)))
             .timeout_per_read(Some(Duration::from_secs(30)))
             .timeout_per_write(Some(Duration::from_secs(30)))
@@ -71,6 +95,7 @@ impl Dav {
             http,
             ignores_end: AtomicBool::new(false),
             auth: (!p.user.is_empty()).then(|| crate::engine::auth(p)),
+            redirects: Mutex::default(),
         })
     }
     fn url(&self, path: &str) -> Url {
@@ -96,6 +121,122 @@ impl Dav {
     fn send(&self, b: Builder, data: impl ureq::AsSendBody) -> Result<Response<Body>> {
         let r = self.http.run(b.body(data)?)?;
         ensure!(r.status().is_success(), lang::dav_http(r.status()));
+        Ok(r)
+    }
+    fn cached_redirect(&self, path: &str) -> Option<(Url, bool)> {
+        let mut cache = self.redirects.lock().unwrap();
+        let entry = cache.get(path)?;
+        if Instant::now() < entry.expires {
+            Some((entry.url.clone(), entry.allow_auth))
+        } else {
+            cache.remove(path);
+            None
+        }
+    }
+    fn store_redirect(&self, path: &str, url: Url, allow_auth: bool) {
+        let mut cache = self.redirects.lock().unwrap();
+        let now = Instant::now();
+        cache.retain(|_, v| now < v.expires);
+        if cache.len() >= MAX_CACHED_REDIRECTS
+            && !cache.contains_key(path)
+            && let Some(oldest) = cache
+                .iter()
+                .min_by_key(|(_, v)| v.expires)
+                .map(|(k, _)| k.clone())
+        {
+            cache.remove(&oldest);
+        }
+        cache.insert(
+            path.to_owned(),
+            CachedRedirect {
+                url,
+                allow_auth,
+                expires: now + REDIRECT_TTL,
+            },
+        );
+    }
+    fn invalidate_redirect(&self, path: &str) {
+        self.redirects.lock().unwrap().remove(path);
+    }
+    fn follow_read(
+        &self,
+        start: Url,
+        mut allow_auth: bool,
+        method: &str,
+        range: Option<&str>,
+    ) -> Result<(Response<Body>, Url, bool, bool)> {
+        let mut current = start;
+        let mut hopped = false;
+        for hop in 0..=MAX_REDIRECTS {
+            let mut b = Request::builder()
+                .method(method)
+                .uri(current.as_str())
+                .header("Accept-Encoding", "identity");
+            if let Some(range) = range {
+                b = b.header("Range", range);
+            }
+            if allow_auth && let Some(auth) = &self.auth {
+                b = b.header("Authorization", auth);
+            }
+            let r = self.http.run(b.body(())?)?;
+            let code = r.status().as_u16();
+            if matches!(code, 301 | 302 | 303 | 307 | 308) {
+                ensure!(hop < MAX_REDIRECTS, lang::dav_redirect());
+                let loc = r
+                    .headers()
+                    .get("location")
+                    .and_then(|v| v.to_str().ok())
+                    .context(lang::dav_redirect())?;
+                let next = current.join(loc).context(lang::dav_redirect())?;
+                ensure!(
+                    matches!(next.scheme(), "http" | "https")
+                        && next.host().is_some()
+                        && next.username().is_empty()
+                        && next.password().is_none()
+                        && !(current.scheme() == "https" && next.scheme() == "http"),
+                    lang::dav_redirect()
+                );
+                allow_auth &= same_origin(&current, &next);
+                current = next;
+                hopped = true;
+                continue;
+            }
+            return Ok((r, current, allow_auth, hopped));
+        }
+        anyhow::bail!(lang::dav_redirect())
+    }
+    // Follow safe GET/HEAD redirects (e.g. OpenList 302_redirect to cloud CDNs)
+    // without leaking Authorization credentials across origins. Cache final GET
+    // targets briefly so sequential video reads skip repeated 302 round trips.
+    fn send_read(&self, method: &str, path: &str, range: Option<&str>) -> Result<Response<Body>> {
+        if method == "GET"
+            && let Some((cached_url, cached_auth)) = self.cached_redirect(path)
+        {
+            match self.follow_read(cached_url, cached_auth, method, range) {
+                Ok((r, final_url, final_auth, hopped)) if r.status().is_success() => {
+                    if hopped {
+                        self.store_redirect(path, final_url, final_auth);
+                    }
+                    return Ok(r);
+                }
+                Ok((r, _, _, _))
+                    if matches!(r.status().as_u16(), 401 | 403 | 404 | 410 | 416) =>
+                {
+                    self.invalidate_redirect(path);
+                }
+                Ok((r, _, _, _)) => anyhow::bail!(lang::dav_http(r.status())),
+                Err(_) => {
+                    self.invalidate_redirect(path);
+                }
+            }
+        }
+        let initial = self.url(path);
+        let (r, final_url, final_auth, hopped) =
+            self.follow_read(initial, self.auth.is_some(), method, range)?;
+        ensure!(r.status().is_success(), lang::dav_http(r.status()));
+        if method == "GET" && hopped {
+            self.store_redirect(path, final_url, final_auth);
+        }
         Ok(r)
     }
 }
@@ -166,7 +307,7 @@ impl Remote for Dav {
                         format!("{path}/")
                     }
                 );
-                self.send(self.req("HEAD", &file), ())?
+                self.send_read("HEAD", &file, None)?
                     .headers()
                     .get("Content-Length")
                     .context(lang::file_size())?
@@ -191,7 +332,7 @@ impl Remote for Dav {
         } else {
             format!("bytes={offset}-{}", end - 1)
         };
-        let res = self.send(self.req("GET", path).header("Range", range), ())?;
+        let res = self.send_read("GET", path, Some(&range))?;
         let len = res
             .headers()
             .get("Content-Length")
@@ -232,6 +373,7 @@ impl Remote for Dav {
         })
     }
     fn put(&self, path: &str, file: File) -> Result<()> {
+        self.invalidate_redirect(path);
         self.send(
             self.req("PUT", path)
                 .header("Content-Length", file.metadata()?.len()),
@@ -244,10 +386,13 @@ impl Remote for Dav {
         Ok(())
     }
     fn delete(&self, path: &str, _: bool) -> Result<()> {
+        self.invalidate_redirect(path);
         self.send(self.req("DELETE", path), ())?;
         Ok(())
     }
     fn rename(&self, path: &str, to: &str) -> Result<()> {
+        self.invalidate_redirect(path);
+        self.invalidate_redirect(to);
         self.send(
             self.req("MOVE", path)
                 .header("Destination", self.url(to).as_str())

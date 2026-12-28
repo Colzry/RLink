@@ -20,9 +20,12 @@ fn badge(ui: &mut Ui, i: I, fg: Color, bg: Color) {
 fn protocol(ui: &mut Ui, k: Kind) {
     let (i, fg, bg) = match k {
         Kind::Dav => (I::Cloud, BLUE, 0xe9efff),
+        Kind::OpenList => (I::Layers, Color::hex(0x4f46e5), 0xeeecff),
         Kind::Smb => (I::Server, Color::hex(0x7351d6), 0xf1ebff),
+        Kind::Nfs => (I::Database, Color::hex(0x475569), 0xedf1f6),
         Kind::Ftp => (I::ArrowLeftRight, Color::hex(0xc9750c), 0xfff2d9),
         Kind::Sftp => (I::LockKeyhole, Color::hex(0x0d7a8a), 0xe2f6f8),
+        Kind::Dlna => (I::Film, Color::hex(0xc2255c), 0xffe8ef),
         Kind::Share => (I::FolderPlus, GREEN, 0xdff8f0),
     };
     badge(ui, i, fg, Color::hex(bg))
@@ -207,17 +210,24 @@ impl Workspace {
             );
             let protocols = [
                 (Kind::Dav, lang::dav_description()),
+                (Kind::OpenList, lang::openlist_description()),
                 (Kind::Smb, lang::smb_description()),
+                (Kind::Nfs, lang::nfs_description()),
                 (Kind::Ftp, lang::ftp_description()),
                 (Kind::Sftp, lang::sftp_description()),
+                (Kind::Dlna, lang::dlna_description()),
                 (Kind::Share, lang::share_description()),
             ];
             let visible = match self.page {
-                Page::Mounts => &protocols[..4],
-                Page::Shares => &protocols[4..],
+                Page::Mounts => &protocols[..7],
+                Page::Shares => &protocols[7..],
                 _ => &protocols[..],
             };
-            let columns = if visible.len() == 5 && ui.window_size().0 < 1180. {
+            let columns = if visible.len() >= 7 {
+                if ui.window_size().0 < 1060. { 2 } else { 4 }
+            } else if visible.len() == 6
+                || (visible.len() == 5 && ui.window_size().0 < 1180.)
+            {
                 3
             } else if visible.len() == 4 && ui.window_size().0 < 1060. {
                 2
@@ -309,6 +319,7 @@ impl Workspace {
             (lang::offline(), MUTED)
         };
         let mut action = None;
+        let mut manage_url = None;
         let mut remove = false;
         card(ui).p(15).children(|ui| {
             ui.row().w_fill().gap(12).items_center().children(|ui| {
@@ -344,6 +355,12 @@ impl Workspace {
                 });
                 if !busy {
                     if running {
+                        if p.kind == Kind::OpenList
+                            && let Ok(url) = p.admin_url()
+                            && ui.button(lang::openlist_manage()).outline().clicked()
+                        {
+                            manage_url = Some(url);
+                        }
                         if p.share() && ui.button(lang::copy_url()).outline().clicked() {
                             action = Some(Action::Copy(id))
                         }
@@ -381,6 +398,9 @@ impl Workspace {
                 }
             })
         });
+        if let Some(url) = manage_url {
+            self.open_github(&url);
+        }
         if remove {
             self.confirm = Some(Confirmation::Remove(id))
         }
@@ -458,12 +478,7 @@ impl Workspace {
             });
             ui.row().w_fill().items_center().gap(10).children(|ui| {
                 hint(ui, lang::repository());
-                if ui
-                    .button(updates::REPOSITORY)
-                    .link()
-                    .icon(I::ArrowUpRight)
-                    .clicked()
-                {
+                if ui.button(updates::REPOSITORY).link().clicked() {
                     self.open_github(updates::REPOSITORY);
                 }
             });
